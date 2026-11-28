@@ -273,7 +273,7 @@ a,.analytics-table summary,.channel-mia details,.draft-mia details{color:var(--a
 const pages=['Weekly Review','Connected accounts','Campaigns','Analytics','Content calendar','Leads & CRM','MIA','Automations','Budget & approvals','Audit & security','Overview','Posts'];const row=(a,b)=>`<div class="line"><span>${a}</span><span class="muted">${b}</span></div>`;const card=(a,b)=>`<div class="card"><h3>${a}</h3>${b}</div>`;function show(i) {
   activePage = i;
   refreshLiveView = null;
-  document.getElementById('live-filters').hidden = ![1,10,11].includes(i);
+  document.getElementById('live-filters').hidden = ![1,3,10,11].includes(i);
   periodFilter.disabled = i === 1;
   document.getElementById('title').textContent=pages[i];
   document.body.classList.toggle('weekly',i===0||i===1||i===6);
@@ -724,6 +724,7 @@ async function openConnections() {
         if (provider.id==='ga4' && !selecting) {
           const button = action(name,()=>{
             requestedAnalytics = {workspace,property:record.id};
+            platformFilter.value = liveFilters.platform = 'ga4';
             document.querySelectorAll('nav button')[3].click();
           });
           button.className = 'connection-report-link';
@@ -919,7 +920,7 @@ async function openConnections() {
       button.setAttribute('aria-pressed',String(item.id===workspace));
       button.onclick = () => {
         if (item.id===workspace) return;
-        connectionWorkspace = workspace = item.id;
+        liveFilters.workspace = connectionWorkspace = workspace = item.id;
         for (const option of options.children) option.setAttribute('aria-pressed',String(option===button));
         connectionMessage = '';
         message('');
@@ -1141,9 +1142,7 @@ async function openGoogleAnalytics() {
   const workspace = choiceCards('Workspace',{compact:true});
   const channel = choiceCards('Channels');
   const property = choiceCards('Properties and channels');
-  const days = choiceCards('Date range',{compact:true});
-  days.setOptions([7,28,90].map(id=>({id,name:'Last '+id+' days'})),28);
-  controls.append(workspace.root,channel.root,property.root,days.root);
+  controls.append(workspace.root,channel.root,property.root);
   const refresh = make('button','Refresh');
   refresh.className='action';
   refresh.type='button';
@@ -1214,7 +1213,7 @@ async function openGoogleAnalytics() {
     segment.hidden=!isGA;
     historyButton.setAttribute('aria-pressed',String(!realtime));
     realtimeButton.setAttribute('aria-pressed',String(realtime));
-    days.disabled=realtime || !item;
+    periodFilter.disabled=realtime || !item;
     refresh.disabled=!!inflight || !item;
     title.textContent=metric+' over time';
     stamp.textContent=refreshedAt ? 'Updated '+refreshedAt.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+(healthy ? '' : ' · stale') : '';
@@ -1275,7 +1274,7 @@ async function openGoogleAnalytics() {
     if (!result) feedback('Reading Google data…');
     render();
     const base='/v1/workspaces/'+encodeURIComponent(workspace.value)+'/google-sources';
-    const query=new URLSearchParams({property_id:item.id,series:'true',days:days.value});
+    const query=new URLSearchParams({property_id:item.id,series:'true',days:liveFilters.days});
     if (realtime) query.set('realtime','true');
     try {
       const response=await fetch(base+'/'+item.source+'/report?'+query,{signal:controller.signal,credentials:'same-origin'});
@@ -1329,8 +1328,14 @@ async function openGoogleAnalytics() {
       if (current!==revision || !panel.isConnected) return;
       properties=saved.slice().sort((a,b)=>Number(b.source==='search-console')-Number(a.source==='search-console') || a.name.localeCompare(b.name));
       const preferredIndex = properties.findIndex(item=>item.id===preferredProperty);
-      const initialSource = properties[preferredIndex]?.source ?? properties[0]?.source;
-      const channels = Object.entries(channelLabels).map(([id,name])=>{
+      const filter = liveFilters.platform;
+      if (filter!=='all' && !Object.hasOwn(channelLabels,filter)) {
+        feedback('Open Overview for '+livePlatforms[filter]+' reporting.');
+        render();
+        return;
+      }
+      const initialSource = filter==='all' ? properties[preferredIndex]?.source ?? properties[0]?.source : filter;
+      const channels = Object.entries(channelLabels).filter(([id])=>filter==='all'||id===filter).map(([id,name])=>{
         const count = properties.filter(item=>item.source===id).length;
         return {id,name,note:count===0 ? 'Not connected' : count+' saved'};
       });
@@ -1345,10 +1350,10 @@ async function openGoogleAnalytics() {
     reset();
     loadReport();
   };
-  workspace.onchange=()=>listProperties();
+  workspace.onchange=()=>{liveFilters.workspace=workspace.value;listProperties();};
   channel.onchange=()=>showChannel();
   property.onchange=()=>{realtime=false;reset();loadReport();};
-  days.onchange=()=>{reset();loadReport();};
+  refreshLiveView=()=>listProperties();
   refresh.onclick=loadReport;
   historyButton.onclick=()=>chooseMode(false);
   realtimeButton.onclick=()=>chooseMode(true);
@@ -1356,7 +1361,7 @@ async function openGoogleAnalytics() {
   try {
     const workspaces = await requestJSON('/v1/workspaces');
     if (!panel.isConnected) return;
-    workspace.setOptions(workspaces,preferred?.workspace);
+    workspace.setOptions(workspaces,preferred?.workspace || liveFilters.workspace);
     if (workspace.value) await listProperties(preferred?.workspace===workspace.value ? preferred.property : undefined);
     else feedback('No workspace is available for this account.');
   } catch(error) { feedback(error.message,true); }

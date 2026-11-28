@@ -1,6 +1,6 @@
 # SafeNestT Marketing Intelligence
 
-The Marketing control center reads data from connected accounts in your workspace. Open **Overview** for KPI cards and trends, **Posts** for sortable recent TikTok posts, or **Connected accounts** to authorize providers and check the last successful dashboard or MCP read. Platform and date-range filters apply to the overview and post views. Snapshots and lifetime engagement are labeled with their basis.
+The Marketing control center reads data from connected accounts in your workspace. Open **Overview** for KPI cards and trends, **Posts** for sortable recent TikTok posts, or **Connected accounts** to authorize providers and check the last successful dashboard or MCP read. Platform and date-range filters carry across Overview, Posts, and Google Analytics. Connected accounts uses the same platform filter. Snapshots and lifetime engagement are labeled with their basis.
 
 See [AUDIT.md](../AUDIT.md) for coverage and [TikTok approvals](docs/TIKTOK-TODO.md) for the app review checklist. Ads and publishing require separate permissions and implementation.
 
@@ -17,6 +17,9 @@ python -m pip install pytest fastmcp==4.2.6 mcp==2.3.0 \
   'marketing-data-hub @ git+https://github.com/Bhargava-R-dev/marketing-data-hub.git@d894835cb64b8a7667ae3f7fb7a205f0f4352b62'
 PYTHONPATH=. python scripts/offline_pytest.py -q tests
 python -m compileall -q auth_service gateway marketing tests
+python -m pip install playwright
+python -m playwright install chromium
+PYTHONPATH=. python -m pytest -q tests/browser_dashboard.py
 ```
 
 For an isolated HTTPS deployment, set values using [.env.example](.env.example) and a private environment file. Configure the scoped PostgreSQL role and [rollout schema](database/migrations/013_production_rollout.sql) on a disposable or already provisioned staging database. Use a service-owned directory with mode 0700 for `MI_SOURCE_STORE` and a persistent private 32-byte URL-safe Base64 encryption key. Keep OAuth client files out of source control. Start the app behind a local HTTPS reverse proxy with:
