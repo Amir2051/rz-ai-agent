@@ -65,3 +65,28 @@ def test_channel_director_uses_provider_data_and_checks_permission(monkeypatch):
     assert workflow.status_code == 200
     assert workflow.json()['evidence'] == out.json()['evidence']
     assert calls == [channel_director.OBJECTIVES['summary'], channel_director.OBJECTIVES['automation']]
+
+
+def test_workers_ai_inference_sends_only_requested_payload(monkeypatch, tmp_path):
+    import json
+    import httpx
+
+    token = tmp_path/'inference-token'
+    token.write_text('fixture-private-token-example')
+    token.chmod(0o600)
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'workers-ai')
+    monkeypatch.setenv('MI_WORKERS_AI_ACCOUNT', 'a'*32)
+    monkeypatch.setenv('MI_WORKERS_AI_TOKEN_FILE', str(token))
+
+    def reply(request):
+        assert request.url.host == 'api.cloudflare.com'
+        assert request.url.path.endswith('/ai/run/'+channel_director.CLOUD_MODEL)
+        assert request.headers['authorization'] == 'Bearer fixture-private-token-example'
+        body = json.loads(request.content)
+        assert body['response_format']['json_schema'] == channel_director.SCHEMA
+        assert body['messages'] == [{'role':'user','content':'Fixture'}]
+        return httpx.Response(200, json={'success':True,
+            'result':{'response':{'brief':'Fixture brief','next_step':'Review next'}}})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        assert channel_director.inference(client, [{'role':'user','content':'Fixture'}])['next_step'] == 'Review next'
