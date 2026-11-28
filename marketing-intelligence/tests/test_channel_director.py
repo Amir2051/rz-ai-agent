@@ -90,3 +90,36 @@ def test_workers_ai_inference_sends_only_requested_payload(monkeypatch, tmp_path
 
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
         assert channel_director.inference(client, [{'role':'user','content':'Fixture'}])['next_step'] == 'Review next'
+
+
+def test_openrouter_inference_stays_on_zero_cost_router(monkeypatch, tmp_path):
+    import json
+    import httpx
+    import pytest
+
+    path = tmp_path/'openrouter-key'
+    path.write_text('sk-or-v1-'+'a'*64)
+    path.chmod(0o600)
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'openrouter-free')
+    monkeypatch.setenv('MI_OPENROUTER_TOKEN_FILE', str(path))
+    message = [{'role':'user','content':'Synthetic fixture'}]
+
+    def reply(cost):
+        def handle(request):
+            assert str(request.url) == channel_director.OPENROUTER_CHAT
+            body = json.loads(request.content)
+            assert body['model'] == 'openrouter/free'
+            assert 'models' not in body
+            assert body['provider']['max_price'] == {'prompt':0,'completion':0,'request':0}
+            assert body['provider']['require_parameters'] is True
+            assert body['messages'] == message
+            return httpx.Response(200, json={'usage':{'cost':cost},
+                'choices':[{'message':{'content':'{"brief":"Fixture","next_step":"Review"}'}}]})
+        return httpx.MockTransport(handle)
+
+    with httpx.Client(transport=reply(0)) as client:
+        assert channel_director.inference(client, message)
+    for unverified in (None, '0.01'):
+        with httpx.Client(transport=reply(unverified)) as client:
+            with pytest.raises(ValueError):
+                channel_director.inference(client, message)

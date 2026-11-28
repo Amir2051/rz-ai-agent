@@ -1,6 +1,7 @@
 """Live channel snapshots and an approval-only brief from local Ollama."""
 
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MODEL = 'qwen2.5:3b'
 CLOUD_MODEL = '@cf/meta/llama-3.1-8b-instruct'
+OPENROUTER_FREE_MODEL = 'openrouter/free'
+OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions'
 OLLAMA = 'http://127.0.0.1:11434/api/chat'
 SLOTS = BoundedSemaphore(1)
 WINDOW = 7
@@ -69,7 +72,45 @@ def snapshot(workspace, user, connected, report):
 
 
 def selected_model():
-    return CLOUD_MODEL if os.getenv('MI_INFERENCE_PROVIDER') == 'workers-ai' else MODEL
+    return {'workers-ai': CLOUD_MODEL, 'openrouter-free': OPENROUTER_FREE_MODEL}.get(
+        os.getenv('MI_INFERENCE_PROVIDER'), MODEL)
+
+
+def private_token(key):
+    token_path = Path(os.environ[key])
+    if not token_path.is_absolute():
+        raise ValueError('Token path must be absolute')
+    descriptor = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor) as secret:
+        mode = os.fstat(secret.fileno())
+        if (not stat.S_ISREG(mode.st_mode) or stat.S_IMODE(mode.st_mode) != 0o600
+                or mode.st_uid != os.getuid()):
+            raise ValueError('Inference token is not private')
+        return secret.read(512).strip()
+
+
+def openrouter_inference(client, messages):
+    token = private_token('MI_OPENROUTER_TOKEN_FILE')
+    if not re.fullmatch('sk-or-v1-[A-Za-z0-9_-]{32,160}', token):
+        raise ValueError('Invalid OpenRouter token')
+    response = client.post(OPENROUTER_CHAT, headers={'Authorization': 'Bearer '+token}, json={
+        'model': OPENROUTER_FREE_MODEL,
+        'messages': messages,
+        'max_tokens': 400,
+        'temperature': 0,
+        'response_format': {'type': 'json_object'},
+        'provider': {
+            'data_collection': 'allow',
+            'max_price': {'prompt': 0, 'completion': 0, 'request': 0},
+            'require_parameters': True,
+        },
+    })
+    response.raise_for_status()
+    data = response.json()
+    charge = data.get('usage', {}).get('cost')
+    if data.get('error') or charge is None or Decimal(str(charge)) != 0:
+        raise ValueError('Free inference could not be verified')
+    return data['choices'][0]['message']['content']
 
 
 def inference(client, messages):
@@ -82,19 +123,14 @@ def inference(client, messages):
         })
         response.raise_for_status()
         return response.json()['message']['content']
+    if provider == 'openrouter-free':
+        return openrouter_inference(client, messages)
     if provider != 'workers-ai':
         raise ValueError('Unknown inference provider')
     account = os.getenv('MI_WORKERS_AI_ACCOUNT', '')
-    token_path = Path(os.environ['MI_WORKERS_AI_TOKEN_FILE'])
-    if not re.fullmatch('[0-9a-f]{32}', account) or not token_path.is_absolute():
+    if not re.fullmatch('[0-9a-f]{32}', account):
         raise ValueError('Invalid Workers AI settings')
-    fd = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd) as secret:
-        mode = os.fstat(secret.fileno())
-        if (not stat.S_ISREG(mode.st_mode) or stat.S_IMODE(mode.st_mode) != 0o600
-                or mode.st_uid != os.getuid()):
-            raise ValueError('Workers AI token is not private')
-        token = secret.read(512).strip()
+    token = private_token('MI_WORKERS_AI_TOKEN_FILE')
     if not re.fullmatch('[A-Za-z0-9_-]{20,200}', token):
         raise ValueError('Invalid Workers AI token')
     response = client.post(
@@ -132,7 +168,7 @@ def generate(objective, reports, missing):
             if not isinstance(value, str) or not 1 <= len(value.strip()) <= 1200:
                 raise ValueError
         return output
-    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, IndexError, InvalidOperation):
         raise HTTPException(503, 'MIA is unavailable. Try again shortly.') from None
 
 
