@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "safenestt-marketing": {
+      "type": "http",
+      "url": "https://marketing.safenestt.com/mcp"
+    }
+  }
+}

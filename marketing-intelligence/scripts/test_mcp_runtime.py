@@ -16,12 +16,16 @@ def db():
     with psycopg.connect('',user='mi_fixture_service') as c:
         c.execute('SET LOCAL ROLE marketing_auth');yield c
 
-with TestClient(build(db).http_app(path='/mcp',stateless_http=True,json_response=True)) as c:
+with TestClient(build(db, {}).http_app(path='/mcp',stateless_http=True,json_response=True)) as c:
     h={'Authorization':'Bearer '+token,'Accept':'application/json, text/event-stream'}
     def call(name):return c.post('/mcp',headers=h,json={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':{}}})
     r=call('get_campaigns');assert r.status_code==200 and not r.json()['result'].get('isError'),r.text
     with psycopg.connect('') as p:
         assert p.execute("SELECT count(*) FROM mcp_activity WHERE tool='get_campaigns'").fetchone()[0]==1
+        p.execute('UPDATE auth_users SET disabled_at=now() WHERE id=%s', (A,))
+    assert call('get_campaigns').status_code==401
+    with psycopg.connect('') as p:
+        p.execute('UPDATE auth_users SET disabled_at=NULL WHERE id=%s', (A,))
         p.execute('UPDATE oauth_tokens SET revoked_at=now()')
     assert call('get_campaigns').status_code==401
     wrong=dict(h);wrong['Authorization']='Bearer '+bad_token

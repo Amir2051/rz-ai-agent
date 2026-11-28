@@ -100,6 +100,8 @@ def current_user(request: Request):
 
 @app.middleware('http')
 async def security(request, call_next):
+    if request.url.path == '/mcp/':
+        request.scope['path'] = '/mcp'
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -107,7 +109,7 @@ async def security(request, call_next):
     response.headers['Referrer-Policy'] = 'no-referrer'
     if response.status_code == 401 and request.url.path.startswith('/mcp'):
         response.headers['WWW-Authenticate'] = (
-            'Bearer resource_metadata="' + os.getenv('MI_APP_ORIGIN', '').rstrip('/') +
+            'Bearer resource_metadata="' + issuer_url() +
             '/.well-known/oauth-protected-resource/mcp", scope="marketing:read"')
     return response
 
@@ -134,6 +136,11 @@ def home(request: Request):
                 page = page.replace('data-mfa-enabled="1"', 'data-mfa-enabled="0"')
             return page
         raise
+    pending_mcp = request.cookies.get(LOGIN_RETURN_COOKIE, '')
+    if pending_mcp and len(pending_mcp) <= 2800 and not any(ch in pending_mcp for ch in ('#', '\r', '\n')):
+        response = RedirectResponse(AUTH_PATH + '?' + pending_mcp, status_code=303)
+        response.delete_cookie(LOGIN_RETURN_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
+        return response
     dashboard = (ROOT / 'control-center/index.html').read_text()
     if _mfa_enabled() and user['email'].lower() == activation.OWNER and _google_available():
         with db('marketing_registration') as conn:
@@ -417,7 +424,8 @@ def _complete_owner_link(session_hash, subject, email):
 
 from auth_service import google_sources
 
-_google_sources_router, _finish_google_source = google_sources.routes(db, current_user, origin, COOKIE)
+_live_tools = {}
+_google_sources_router, _finish_google_source = google_sources.routes(db, current_user, origin, COOKIE, _live_tools)
 app.include_router(_google_sources_router)
 
 
@@ -530,8 +538,10 @@ def activity(workspace: UUID, user=Depends(current_user)):
         return history(conn, user['id'], str(workspace))
 
 
-from gateway.oauth_server import install as install_oauth
+from gateway.oauth_server import AUTH_PATH, LOGIN_RETURN_COOKIE, install as install_oauth, issuer_url
 install_oauth(app, db)
 
 from gateway.runtime import build as build_mcp
-app.mount('/mcp', build_mcp(db).http_app(path='/'))
+_mcp_http = build_mcp(db, _live_tools).http_app(path='/mcp', stateless_http=True, json_response=True)
+app.router.lifespan_context = _mcp_http.lifespan
+app.mount('/', _mcp_http, name='marketing-mcp')
