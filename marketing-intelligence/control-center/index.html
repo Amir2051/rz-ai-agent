@@ -564,6 +564,13 @@ const sourceErrors = {
 const searchParams = new URLSearchParams(location.search);
 const sourceMessage = searchParams.get('google_source');
 const hubspotMessage = searchParams.get('hubspot');
+const facebookMessage = searchParams.get('facebook');
+const facebookMessages = {
+  expired:'Start Facebook authorization again. The request expired or the session changed.',
+  denied:'Facebook authorization was cancelled.',
+  'no-pages':'Facebook returned no Pages you can analyze. Select a managed Page and review your permissions.',
+  failed:'Facebook could not list Pages. Check the app configuration and Page permissions.',
+};
 const hubspotMessages = {
   connected:'HubSpot account connected.',
   expired:'Start HubSpot authorization again. The request expired or the session changed.',
@@ -572,7 +579,7 @@ const hubspotMessages = {
 };
 const connectionMatch = location.hash.match(/^#connected(?:\/([A-Za-z0-9_-]{43}))?$/);
 let pendingConnection = connectionMatch ? connectionMatch[1] : null;
-let connectionMessage = hubspotMessages[hubspotMessage] || sourceErrors[sourceMessage] || '';
+let connectionMessage = facebookMessages[facebookMessage] || hubspotMessages[hubspotMessage] || sourceErrors[sourceMessage] || '';
 
 function connectionElement(tag, value) {
   const element = document.createElement(tag);
@@ -598,13 +605,14 @@ async function openConnections() {
     {id:'ga4', name:'Google Analytics 4', mark:'GA', single:'property', description:'Import site traffic and recent activity from the properties you select.', item:'properties'},
     {id:'search-console', name:'Google Search Console', mark:'SC', single:'site', description:'See how your verified sites perform in Google Search.', item:'sites'},
     {id:'youtube', name:'YouTube', mark:'YT', single:'channel', description:'Read views and watch time for your selected YouTube channels.', item:'channels'},
+    {id:'facebook', name:'Facebook Pages', mark:'FB', single:'Page', description:'Read follower counts for the Facebook Pages you select.', item:'Pages'},
     {id:'hubspot', name:'HubSpot', mark:'HS', single:'account', description:'Bring contacts and deals into your workspace’s CRM view.', item:'accounts'},
   ];
   const heading = el('header');
   heading.className = 'connections-heading';
   heading.append(el('p','Read-only integrations'),
     el('h1','Connected accounts'),
-    el('p','Choose which Google properties, YouTube channels, or HubSpot account this workspace can read.'));
+    el('p','Choose which Google properties, YouTube channels, Facebook Pages, and HubSpot account this workspace can read.'));
   const status = el('p',connectionMessage);
   status.className = 'connections-message';
   status.setAttribute('role','status');
@@ -668,6 +676,21 @@ async function openConnections() {
           button.className = 'connection-report-link';
           button.setAttribute('aria-label','View Analytics report for '+name);
           item.append(button);
+        } else if (provider.id==='facebook' && !selecting) {
+          const metric = el('small');
+          metric.setAttribute('role','status');
+          const button = action(name,async () => {
+            button.disabled = true;
+            metric.textContent = 'Loading follower count…';
+            try {
+              const result = await requestJSON(base+'/facebook/report?page='+encodeURIComponent(record.id));
+              metric.textContent = new Intl.NumberFormat().format(result.metrics.followers)+' followers';
+            } catch(error) { metric.textContent = error.message; }
+            finally { button.disabled = false; }
+          });
+          button.className = 'connection-report-link';
+          button.setAttribute('aria-label','View Facebook followers for '+name);
+          item.append(button,metric);
         } else item.textContent = name;
         if (!firebase && provider.id==='ga4' && name!==record.name) item.append(el('small','Firebase'));
         list.append(item);
@@ -693,7 +716,7 @@ async function openConnections() {
           if (revision!==activeRevision || !container.isConnected) return;
           connect.disabled = true;
           message('');
-          const path = provider.id==='hubspot' ? base+'/hubspot/start' : base+'/google-sources/'+provider.id+'/start';
+          const path = ['hubspot','facebook'].includes(provider.id) ? base+'/'+provider.id+'/start' : base+'/google-sources/'+provider.id+'/start';
           try {
             const result = await requestJSON(path,{method:'POST'});
             if (revision===activeRevision && container.isConnected) location.assign(result.url);
@@ -723,7 +746,7 @@ async function openConnections() {
     const google = requestJSON(base+'/google-sources').then(records=>{
       if (!current()) return;
       for (const [index,provider] of providers.entries()) {
-        if (provider.id==='hubspot') continue;
+        if (['hubspot','facebook'].includes(provider.id)) continue;
         const saved = records.filter(record=>record.source===provider.id);
         const info = saved.length ? {label:'Connected',state:'connected',records:saved}
           : {label:'Not connected',state:'unsaved',note:'No '+provider.item+' selected yet.'};
@@ -732,7 +755,7 @@ async function openConnections() {
     }).catch(()=>{
       if (!current()) return;
       for (const [index,provider] of providers.entries()) {
-        if (provider.id!=='hubspot') cards.children[index].replaceWith(drawCard(provider,unavailable,base,version));
+        if (!['hubspot','facebook'].includes(provider.id)) cards.children[index].replaceWith(drawCard(provider,unavailable,base,version));
       }
     });
     const hubspot = requestJSON(base+'/hubspot').then(details=>{
@@ -744,7 +767,16 @@ async function openConnections() {
     }).catch(()=>{
       if (current()) cards.lastElementChild.replaceWith(drawCard(providers.at(-1),unavailable,base,version));
     });
-    await Promise.all([google,hubspot]);
+    const facebookIndex = providers.findIndex(provider=>provider.id==='facebook');
+    const showFacebook = info => {
+      if (current()) cards.children[facebookIndex].replaceWith(drawCard(providers[facebookIndex],info,base,version));
+    };
+    const facebook = requestJSON(base+'/facebook').then(details=>{
+      showFacebook(details.pages.length ? {label:'Connected',state:'connected',records:details.pages}
+        : details.configured ? {label:'Not connected',state:'unsaved',note:'No Facebook Pages selected yet.'}
+        : {label:'Setup required',state:'setup',note:'An administrator must configure Facebook OAuth.'});
+    }).catch(()=>showFacebook(unavailable));
+    await Promise.all([google,hubspot,facebook]);
     if (current()) cards.removeAttribute('aria-busy');
   }
 

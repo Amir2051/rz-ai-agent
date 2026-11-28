@@ -148,7 +148,7 @@ def inference(client, messages):
 
 def generate(objective, reports, missing):
     reference = [{'source': row['source'], 'start': row['start'], 'end': row['end'],
-                  'metrics': row['metrics']} for row in reports]
+                  'metrics': row['metrics'], 'metric_basis': row.get('metric_basis', 'Reporting window')} for row in reports]
     try:
         with httpx.Client(timeout=45, trust_env=False) as client:
             response = inference(client, [

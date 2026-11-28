@@ -21,7 +21,7 @@ import httpx
 from pydantic import BaseModel, Field
 from uuid import UUID
 
-from auth_service import activation, channel_director, google_login, hubspot_sources
+from auth_service import activation, channel_director, facebook_sources, google_login, hubspot_sources
 
 STATE_PREFIX = 'mi-source-'
 STATE_COOKIE = '__Host-mi_google_source'
@@ -398,7 +398,7 @@ def routes(db, current_user, origin, session_cookie):
             raise HTTPException(404,'Google selection expired')
         record = reveal(row[0],key)
         require_manager(UUID(record['workspace']),user)
-        return {'workspace':record['workspace'],'source':NAMES[record['source']],
+        return {'workspace':record['workspace'],'source':facebook_sources.DISPLAY_NAME if record['source']==facebook_sources.SOURCE else NAMES[record['source']],
                 'properties':[{'id':prop,'name':name} for prop,name in record['properties'].items()]}
 
     @router.post('/v1/google-source-selection')
@@ -417,7 +417,7 @@ def routes(db, current_user, origin, session_cookie):
         require_manager(UUID(workspace),user)
         selected=set(payload.properties)
         if not selected.issubset(record['properties']):
-            raise HTTPException(422,'Select only properties returned by Google')
+            raise HTTPException(422,'Select only properties returned by the provider')
         with store() as conn:
             claimed = conn.execute("""DELETE FROM pending WHERE id=? AND phase='select'
                 AND session_digest=? AND expires_at>? RETURNING id""",(key,sid,int(time()))).fetchone()
@@ -425,12 +425,29 @@ def routes(db, current_user, origin, session_cookie):
                 raise HTTPException(404,'Google selection expired')
             for prop in selected:
                 label=json.dumps([workspace,source,prop],separators=(',',':'))
+                credential = record['page_credentials'][prop] if source == facebook_sources.SOURCE else record['refresh']
                 conn.execute("""INSERT INTO connections VALUES (?,?,?,?,?)
                     ON CONFLICT(workspace,source,property_id) DO UPDATE
                     SET name=excluded.name,credential=excluded.credential""",
-                    (workspace,source,prop,record['properties'][prop],protect(record['refresh'],label)))
+                    (workspace,source,prop,record['properties'][prop],protect(credential,label)))
         return {'connected':len(selected)}
 
     hubspot_sources.register(router, current_user, origin, require_manager, session, store, protect, reveal)
-    channel_director.register(router, current_user, origin, connected, report)
+    facebook_status, facebook_report = facebook_sources.register(
+        router, current_user, origin, require_manager, session, store, protect, reveal)
+
+    def channel_connections(workspace, user):
+        records = connected(workspace, user)
+        facebook = facebook_status(workspace, user)
+        return records + [{**page, 'source':facebook_sources.SOURCE} for page in facebook['pages']]
+
+    def channel_report(workspace, source, property_id, *, days, user):
+        if source != facebook_sources.SOURCE:
+            return report(workspace, source, property_id, days=days, user=user)
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).date().isoformat()
+        return {**facebook_report(workspace, property_id, user), 'start':today, 'end':today,
+                'metric_basis':'Current Page follower count as of the report date'}
+
+    channel_director.register(router, current_user, origin, channel_connections, channel_report)
     return router,finish
