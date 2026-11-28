@@ -256,8 +256,8 @@ a,.analytics-table summary,.channel-mia details,.draft-mia details{color:var(--a
 @media(max-width:550px){.live-filters label{flex:1 1 120px}.header-buttons{gap:5px}.header-buttons button{padding:6px 9px}.live-posts table{font-size:13px}}
 </style><aside><h2><span aria-hidden="true">S</span> SafeNestT</h2><nav id="nav"></nav></aside><main><header><div><h1 id="title">Command center</h1><p>SafeNestT Marketing Intelligence</p></div><div class="header-buttons"><button id="theme-toggle" class="connection-secondary" type="button" aria-pressed="false">Light theme</button><button id="sign-out" class="action" type="button">Sign out</button></div></header>
 <section id="live-filters" class="card live-filters" aria-label="Reporting filters" hidden>
-<label>Platform<select id="platform-filter"><option value="all">All platforms</option></select></label>
-<label>Date range<select id="period-filter"><option value="7">Last 7 completed days</option><option value="28" selected>Last 28 completed days</option><option value="90">Last 90 completed days</option></select></label>
+<label>Platform<select id="platform-filter" aria-label="Platform"><option value="all">All platforms</option></select></label>
+<label>Date range<select id="period-filter" aria-label="Date range"><option value="7">Last 7 completed days</option><option value="28" selected>Last 28 completed days</option><option value="90">Last 90 completed days</option></select></label>
 </section><p id="google-linked" hidden>Google account linked.</p>
 <section id="google-link" hidden class="card">
 <h3>Link your Google account</h3>
@@ -1787,9 +1787,11 @@ async function openLiveDashboard(contentOnly = false) {
   function drawPosts() {
     if (!contentOnly) return;
     posts.replaceChildren(ui('h2','Recent posts'));
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate()-liveFilters.days);
-    const rows = [...postReports.values()].flat().filter(row => (!row.create_time || row.create_time*1000 >= cutoff)
+    const end = new Date();
+    end.setUTCHours(0,0,0,0);
+    const cutoff = new Date(end);
+    cutoff.setUTCDate(cutoff.getUTCDate()-liveFilters.days);
+    const rows = [...postReports.values()].flat().filter(row => (row.create_time*1000 >= cutoff && row.create_time*1000 < end)
       && (row.title || row.id).toLowerCase().includes(search.toLowerCase()));
     const available = rows.filter(row => Number.isFinite(row[sortBy === 'date' ? 'create_time' : sortBy]));
     const key = sortBy === 'date' ? 'create_time' : sortBy;
@@ -1814,7 +1816,7 @@ async function openLiveDashboard(contentOnly = false) {
     select.onchange = () => { sortBy = select.value; drawPosts(); posts.querySelector('select').focus(); };
     sort.append(select);
     controls.append(searchLabel,sort);
-    posts.append(controls,ui('p','TikTok shows up to 20 recent public videos per account. Engagement is lifetime. Posts with an unavailable publication date are included.'));
+    posts.append(controls,ui('p','TikTok shows up to 20 recent public videos per account. Engagement is lifetime. Date filters use completed UTC days.'));
     if (!rows.length) {
       posts.append(ui('p','No posts match these filters. TikTok is currently the only connector that supplies individual posts.'));
       return;
@@ -1850,7 +1852,14 @@ async function openLiveDashboard(contentOnly = false) {
     const query = new URLSearchParams({account:account.id,days:liveFilters.days});
     let data;
     try { data = await requestJSON(path+'?'+query); }
-    catch (error) { data = {error:error.message}; }
+    catch (error) {
+      const reasons = {
+        reconnect:'Google access expired or was revoked. Reconnect this source.',
+        'api-disabled':sourceErrors['api-disabled'], permission:sourceErrors.permission,
+        failed:'The provider could not return this report.',
+      };
+      data = {error:reasons[error.message] || error.message};
+    }
     if (!root.isConnected || version !== requestVersion) return;
     card.replaceWith(drawReport(account,data));
     if (data.videos) postReports.set(account.id,data.videos.map(row => ({...row,account:account.name})));

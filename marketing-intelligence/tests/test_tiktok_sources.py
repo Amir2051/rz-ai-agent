@@ -133,3 +133,19 @@ class TikTokConnectorTest(unittest.TestCase):
                     self.assertEqual(browser.delete(disconnect).status_code, 403)
                     self.assertEqual(browser.delete(disconnect, headers={'Origin':origin}).json(), {'disconnected':True})
                     self.assertEqual(browser.get(address+'/report?account=fake-account').status_code, 404)
+
+
+def test_approved_profile_scope_requests_provider_follower_stat():
+    def provider(request):
+        assert request.url.path == '/v2/user/info/'
+        assert 'follower_count' in request.url.params['fields'].split(',')
+        return httpx.Response(200, json={'data':{'user':{
+            'open_id':'test-account','display_name':'Test','follower_count':47,'likes_count':'invalid',
+        }}})
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        profile = tiktok_sources.profile(client, {
+            'open_id':'test-account','access_token':'fixture','scopes':[tiktok_sources.STATS_SCOPE],
+        })
+    assert profile['follower_count'] == 47
+    assert 'likes_count' not in profile
