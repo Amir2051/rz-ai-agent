@@ -180,8 +180,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
             return back('failed')
         return back('connected')
 
-    @router.get(RESOURCE + '/summary')
-    def summary(workspace: UUID, user=Depends(current_user)):
+    def read_summary(workspace, user):
         require_manager(workspace, user)
         credentials = config()
         with store() as connection:
@@ -201,6 +200,12 @@ def register(router, current_user, origin, require_manager, session, store, prot
                     'contacts': records(client, access, 'contacts', ('firstname', 'lastname')),
                     'deals': records(client, access, 'deals', ('dealname',)),
                 }
-            return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+            return data
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise HTTPException(502, 'HubSpot CRM data is unavailable') from None
+
+    @router.get(RESOURCE + '/summary')
+    def summary(workspace: UUID, user=Depends(current_user)):
+        return JSONResponse(read_summary(workspace, user), headers={'Cache-Control': 'no-store'})
+
+    return read_summary

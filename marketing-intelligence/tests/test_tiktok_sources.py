@@ -23,6 +23,7 @@ class TikTokConnectorTest(unittest.TestCase):
         address = '/v1/workspaces/' + workspace + '/tiktok'
         session = '__Host-mi_session'
         refreshes = []
+        video_responses = []
 
         @contextmanager
         def db(role):
@@ -62,6 +63,8 @@ class TikTokConnectorTest(unittest.TestCase):
                 assert parse_qs(request.content.decode())['token'] == ['access-after-rotation']
                 return httpx.Response(200)
             assert request.headers['Authorization'] == 'Bearer access-after-rotation'
+            if video_responses:
+                return video_responses.pop(0)
             return httpx.Response(200, json={'data': {'videos': [
                 {'id': 'one', 'view_count': 5, 'share_count': 2},
                 {'id': 'two', 'view_count': 10},
@@ -103,6 +106,22 @@ class TikTokConnectorTest(unittest.TestCase):
                                           json={'grant':grant,'properties':['fake-account']})
                     self.assertEqual(result.json(), {'connected':1})
                     self.assertEqual(browser.get(address+'/report?account=not-saved').status_code, 404)
+                    live = '/v1/workspaces/' + workspace + '/live'
+                    report_url = live+'/tiktok/metrics?account=fake-account'
+                    self.assertIsNone(browser.get(live+'/accounts').json()[0]['last_sync'])
+                    self.assertEqual(browser.get(live+'/tiktok/metrics?account=not-saved').status_code, 404)
+                    video_responses.append(httpx.Response(503))
+                    failed = browser.get(report_url)
+                    self.assertEqual(failed.status_code, 502)
+                    self.assertIn('unavailable', failed.json()['detail'])
+                    self.assertIsNone(browser.get(live+'/accounts').json()[0]['last_sync'])
+                    video_responses.append(httpx.Response(200, json={'data':{'videos':[]}}))
+                    empty = browser.get(report_url).json()
+                    self.assertEqual(empty['videos'], [])
+                    self.assertEqual(empty['metrics'], {'videos_sampled':0})
+                    self.assertEqual(browser.get(live+'/accounts').json()[0]['last_sync'], empty['last_sync'])
+                    foreign = live.replace(workspace, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+                    self.assertEqual(browser.get(foreign+'/accounts').status_code, 404)
                     for _ in range(2):
                         result = browser.get(address+'/report?account=fake-account')
                         self.assertEqual(result.json()['metrics'], {'videos_sampled':2, 'view_count':15})

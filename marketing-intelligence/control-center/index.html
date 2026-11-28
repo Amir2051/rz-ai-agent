@@ -221,7 +221,44 @@ a,.analytics-table summary,.channel-mia details,.draft-mia details{color:var(--a
 .draft-record p{overflow-wrap:anywhere}
 .draft-record p+p{margin-top:3px}
 @media(max-width:710px){.draft-workspace{grid-template-columns:minmax(0,1fr)}.automation-board .draft-mia{grid-row:1}}
-</style><aside><h2><span aria-hidden="true">S</span> SafeNestT</h2><nav id="nav"></nav></aside><main><header><div><h1 id="title">Command center</h1><p>SafeNestT Marketing Intelligence</p></div><button id="sign-out" class="action" type="button">Sign out</button></header><p id="google-linked" hidden>Google account linked.</p>
+:root[data-theme=light]{color-scheme:light;--shell:#edf2f0;--surface:#fff;--raised:#eef4f0;--stroke:#c6d7ce;--text:#172820;--subtle:#476054;--accent:#1c6043;--active:#d9eee1;--accent-border:#397c5a;--warn:#842e24}
+:root[data-theme=light] body{background:#edf2f0;color:var(--text)}
+:root[data-theme=light] aside,:root[data-theme=light] .channel-mia,:root[data-theme=light] .draft-mia{background:#f6faf7;border-color:var(--stroke)}
+:root[data-theme=light] select{background:var(--surface);color:var(--text);border-color:var(--stroke)}
+:root[data-theme=light] .channel-badge[data-tone=neutral]{background:#e8efe9;color:#3f564a}
+:root[data-theme=light] .channel-badge[data-tone=review]{background:#fbe4db;color:var(--warn)}
+:root[data-theme=light] .connection-mark{background:#e5eee8;color:#325340}
+:root[data-theme=light] .card{box-shadow:0 3px 18px #233f3012}
+.header-buttons,.live-tools,.live-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.live-filters{margin:0 0 20px;padding:12px 14px}
+.live-tools label,.live-filters label{display:grid;gap:4px;font-weight:650;color:var(--subtle);min-width:0}
+.live-filters label{min-width:min(160px,100%)}
+.live-filters select,.live-tools select{background:var(--raised);border-color:var(--stroke)}
+#nav button:nth-child(11){order:-2}
+#nav button:nth-child(12){order:-1}
+#live-dashboard,.live-account,.live-posts{display:grid;gap:14px;min-width:0}
+.live-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.live-account{align-content:start;overflow-wrap:anywhere}
+.live-account h2,.live-posts h2{font-size:22px;letter-spacing:-.035em}
+.live-account .connection-secondary{justify-self:start}
+.live-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:0}
+.live-kpis>div{border:1px solid var(--stroke);border-radius:10px;padding:10px;background:var(--raised)}
+.live-kpis dt{color:var(--subtle);font-size:13px}
+.live-kpis dd{margin:2px 0 0;font-size:23px;font-weight:700;font-variant-numeric:tabular-nums}
+.live-chart{display:block;width:100%;height:140px}
+.live-trend summary{color:var(--accent);cursor:pointer}
+.live-scroll{overflow-x:auto}
+.live-posts table,.live-trend table{width:100%;border-collapse:collapse;margin-top:6px;text-align:left;white-space:nowrap}
+.live-posts td,.live-posts th,.live-trend td,.live-trend th{padding:9px 12px;border-bottom:1px solid var(--stroke)}
+.live-posts td:first-child{min-width:175px;max-width:340px;white-space:normal;overflow-wrap:anywhere}
+.live-error{color:var(--warn)}
+.connection-account-tools{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:5px}
+@media(max-width:550px){.live-filters label{flex:1 1 120px}.header-buttons{gap:5px}.header-buttons button{padding:6px 9px}.live-posts table{font-size:13px}}
+</style><aside><h2><span aria-hidden="true">S</span> SafeNestT</h2><nav id="nav"></nav></aside><main><header><div><h1 id="title">Command center</h1><p>SafeNestT Marketing Intelligence</p></div><div class="header-buttons"><button id="theme-toggle" class="connection-secondary" type="button" aria-pressed="false">Light theme</button><button id="sign-out" class="action" type="button">Sign out</button></div></header>
+<section id="live-filters" class="card live-filters" aria-label="Reporting filters" hidden>
+<label>Platform<select id="platform-filter"><option value="all">All platforms</option></select></label>
+<label>Date range<select id="period-filter"><option value="7">Last 7 completed days</option><option value="28" selected>Last 28 completed days</option><option value="90">Last 90 completed days</option></select></label>
+</section><p id="google-linked" hidden>Google account linked.</p>
 <section id="google-link" hidden class="card">
 <h3>Link your Google account</h3>
 <form id="google-link-form">
@@ -233,7 +270,11 @@ a,.analytics-table summary,.channel-mia details,.draft-mia details{color:var(--a
 </form>
 <p id="google-link-status" role="status"></p>
 </section><section id="view"></section><section id="draft-panel" class="card" style="margin-top:16px" hidden></section></main><script>
-const pages=['Weekly Review','Connected accounts','Campaigns','Analytics','Content calendar','Leads & CRM','MIA','Automations','Budget & approvals','Audit & security'];const row=(a,b)=>`<div class="line"><span>${a}</span><span class="muted">${b}</span></div>`;const card=(a,b)=>`<div class="card"><h3>${a}</h3>${b}</div>`;function show(i) {
+const pages=['Weekly Review','Connected accounts','Campaigns','Analytics','Content calendar','Leads & CRM','MIA','Automations','Budget & approvals','Audit & security','Overview','Posts'];const row=(a,b)=>`<div class="line"><span>${a}</span><span class="muted">${b}</span></div>`;const card=(a,b)=>`<div class="card"><h3>${a}</h3>${b}</div>`;function show(i) {
+  activePage = i;
+  refreshLiveView = null;
+  document.getElementById('live-filters').hidden = ![1,10,11].includes(i);
+  periodFilter.disabled = i === 1;
   document.getElementById('title').textContent=pages[i];
   document.body.classList.toggle('weekly',i===0||i===1||i===6);
   document.querySelectorAll('nav button').forEach((button,j)=>{
@@ -247,6 +288,8 @@ const pages=['Weekly Review','Connected accounts','Campaigns','Analytics','Conte
     3:'<section class="analytics" id="google-analytics"></section>',
     5:'<section class="card" id="hubspot-crm"></section>',
     6:'<section class="channel-workspace" id="channel-workspace"></section>',
+    10:'<section id="live-dashboard"></section>',
+    11:'<section id="live-dashboard"></section>',
     8:card('Budget controls',row('Spending','No spending through this dashboard')+row('Publishing','Drafts only')),
   };
   document.getElementById('view').innerHTML=views[i]||'';
@@ -639,6 +682,8 @@ async function openConnections() {
   let workspace = '';
   let revision = 0;
   let selecting = false;
+  let syncTimes = new Map();
+  refreshLiveView = refresh;
 
   function action(text, handler) {
     const button = el('button',text);
@@ -651,6 +696,7 @@ async function openConnections() {
   function drawCard(provider, info, base, activeRevision) {
     const card = el('article');
     card.className = 'card connection-card';
+    card.hidden = !selecting && !['all',provider.id].includes(liveFilters.platform);
     const head = el('div');
     head.className = 'connection-card-head';
     const mark = el('span',provider.mark);
@@ -734,6 +780,21 @@ async function openConnections() {
           disconnect.setAttribute('aria-label','Disconnect TikTok account '+name);
           item.append(button,disconnect,metric);
         } else item.textContent = name;
+        if (!selecting) {
+          const tools = el('div');
+          tools.className = 'connection-account-tools';
+          const synced = syncTimes.get(JSON.stringify([provider.id,record.id]));
+          tools.append(el('small',synced ? 'Last synced '+new Date(synced).toLocaleString() : 'No recorded sync'));
+          if (provider.id !== 'tiktok') tools.append(action('Disconnect',async () => {
+            if (!window.confirm('Disconnect '+name+' from this workspace?')) return;
+            try {
+              const query = new URLSearchParams({account:record.id});
+              await requestJSON(base+'/live/'+provider.id+'/accounts?'+query,{method:'DELETE'});
+              await refresh();
+            } catch(error) { message('Error: '+error.message); }
+          }));
+          item.append(tools);
+        }
         if (!firebase && provider.id==='ga4' && name!==record.name) item.append(el('small','Firebase'));
         list.append(item);
       }
@@ -785,7 +846,15 @@ async function openConnections() {
     const loading = {label:'Checking',state:'loading',note:'Reading saved connections…'};
     cards.setAttribute('aria-busy','true');
     cards.replaceChildren(...providers.map(provider=>drawCard(provider,loading,base,version)));
-    const unavailable = {label:'Unavailable',state:'error',note:'Connection status could not be loaded.'};
+    syncTimes = new Map();
+    try {
+      const saved = await requestJSON(base+'/live/accounts');
+      if (!current()) return;
+      syncTimes = new Map(saved.map(record => [JSON.stringify([record.platform,record.id]),record.last_sync]));
+    } catch {
+      if (!current()) return;
+    }
+    const unavailable = {label:'Unavailable',state:'error',note:'Error: connection status could not be loaded.'};
     const google = requestJSON(base+'/google-sources').then(records=>{
       if (!current()) return;
       for (const [index,provider] of providers.entries()) {
@@ -803,7 +872,7 @@ async function openConnections() {
     });
     const hubspot = requestJSON(base+'/hubspot').then(details=>{
       if (!current()) return;
-      const info = details.portal_id ? {label:'Connected',state:'connected',records:[{name:'HubSpot account '+details.portal_id}]}
+      const info = details.portal_id ? {label:'Connected',state:'connected',records:[{id:details.portal_id,name:'HubSpot account '+details.portal_id}]}
         : details.configured ? {label:'Not connected',state:'unsaved',note:'No HubSpot account authorized yet.'}
         : {label:'Setup required',state:'setup',note:'An administrator must configure HubSpot OAuth.'};
       cards.lastElementChild.replaceWith(drawCard(providers.at(-1),info,base,version));
@@ -1034,8 +1103,9 @@ function drawGoogleTrend(canvas, points, metric, realtime, start, end) {
   const step = max <= 4 ? 1 : Math.ceil(max / 4);
   const ceiling = step * 4;
   ctx.font = '11px system-ui';
-  ctx.fillStyle = '#b4c0b5';
-  ctx.strokeStyle = '#3e4d42';
+  const palette = getComputedStyle(document.documentElement);
+  ctx.fillStyle = palette.getPropertyValue('--subtle').trim();
+  ctx.strokeStyle = palette.getPropertyValue('--stroke').trim();
   const format = new Intl.NumberFormat(undefined,{notation:'compact'});
   for (let i = 0; i <= 4; i++) {
     const y = bottom - i * plotHeight / 4;
@@ -1565,10 +1635,286 @@ async function openChannelWorkspace() {
   }
 }
 
-if (!connectionMatch) {
-  show(0);
-  openChannelWorkspace();
+const livePlatforms = {
+  'ga4':'Google Analytics 4', 'search-console':'Search Console', youtube:'YouTube',
+  facebook:'Facebook Pages', tiktok:'TikTok', hubspot:'HubSpot',
+};
+const liveFilters = {workspace:'', platform:'all', days:28};
+let activePage = 10;
+let refreshLiveView = null;
+const ui = connectionElement;
+const platformFilter = document.getElementById('platform-filter');
+const periodFilter = document.getElementById('period-filter');
+for (const [id,name] of Object.entries(livePlatforms)) {
+  const option = ui('option',name);
+  option.value = id;
+  platformFilter.append(option);
 }
+function updateLiveFilters() {
+  liveFilters.platform = platformFilter.value;
+  liveFilters.days = Number(periodFilter.value);
+  refreshLiveView?.();
+}
+platformFilter.onchange = periodFilter.onchange = updateLiveFilters;
+const themeButton = document.getElementById('theme-toggle');
+function applyTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  themeButton.setAttribute('aria-pressed',String(mode === 'light'));
+  themeButton.textContent = mode === 'light' ? 'Dark theme' : 'Light theme';
+}
+applyTheme(localStorage.getItem('marketing-theme') === 'light' ? 'light' : 'dark');
+themeButton.onclick = () => {
+  const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  localStorage.setItem('marketing-theme',mode);
+  applyTheme(mode);
+  if (activePage === 10) refreshLiveView?.();
+};
+
+async function openLiveDashboard(contentOnly = false) {
+  const root = document.getElementById('live-dashboard');
+  if (!root) return;
+  const workspace = choiceCards('Workspace',{compact:true});
+  const reload = ui('button','Refresh data');
+  reload.className = 'action';
+  const status = ui('p','Loading workspaces…');
+  status.setAttribute('role','status');
+  const reports = ui('section');
+  reports.className = 'live-grid';
+  const posts = ui('section');
+  posts.className = 'card live-posts';
+  posts.hidden = !contentOnly;
+  const tools = ui('div');
+  tools.className = 'live-tools';
+  tools.append(workspace.root,reload);
+  root.replaceChildren(tools,status,reports,posts);
+  let version = 0;
+  let sortBy = 'date';
+  let search = '';
+  const format = new Intl.NumberFormat();
+  const dateRangeLabel = () => 'Last '+liveFilters.days+' completed days';
+  const connect = () => document.querySelectorAll('nav button')[1].click();
+
+  function button(label, handler) {
+    const item = ui('button',label);
+    item.className = 'connection-secondary';
+    item.type = 'button';
+    item.onclick = handler;
+    return item;
+  }
+
+  function drawTrend(card, report, label) {
+    if (!report.series?.length) return;
+    const points = report.series.filter(point => Number.isFinite(point[label]));
+    if (!points.length) return;
+    const details = ui('details');
+    details.className = 'live-trend';
+    details.append(ui('summary',label+' trend'));
+    const table = ui('table');
+    const head = ui('tr');
+    for (const column of ['Date',label]) head.append(ui('th',column));
+    const thead = ui('thead');
+    thead.append(head);
+    const tbody = ui('tbody');
+    for (const point of points) {
+      const row = ui('tr');
+      row.append(ui('td',point.time),ui('td',format.format(point[label])));
+      tbody.append(row);
+    }
+    table.append(thead,tbody);
+    const chart = ui('canvas');
+    chart.className = 'live-chart';
+    chart.setAttribute('aria-hidden','true');
+    details.append(table);
+    card.append(chart,details);
+    const paint = () => drawGoogleTrend(chart,points,label,false,report.start,report.end);
+    requestAnimationFrame(() => {
+      if (!chart.isConnected) return;
+      paint();
+      const observer = new ResizeObserver(() => {
+        if (chart.isConnected) paint();
+        else observer.disconnect();
+      });
+      observer.observe(chart);
+    });
+  }
+
+  function drawReport(account, data) {
+    const card = ui('article');
+    card.className = 'card live-account';
+    card.append(ui('p',livePlatforms[account.platform]),ui('h2',account.name));
+    if (!data) {
+      card.append(ui('p','Loading provider data…'));
+      return card;
+    }
+    if (data.error) {
+      const error = ui('p','Error: '+data.error);
+      error.className = 'live-error';
+      card.append(error,button('Retry',() => fetchReport(account,card,version)));
+      return card;
+    }
+    const metrics = Object.entries(data.metrics).filter(([,value]) => Number.isFinite(value));
+    if (data.profile?.follower_count !== undefined) metrics.push(['Followers',data.profile.follower_count]);
+    const displayNames = {
+      videos_sampled:'Public videos returned', view_count:'Views', like_count:'Likes',
+      comment_count:'Comments', share_count:'Shares', followers:'Followers',
+    };
+    card.append(ui('p',data.metric_basis || (data.start && data.end ? data.start+' – '+data.end : dateRangeLabel())));
+    if (!metrics.length || data.metrics.videos_sampled === 0) card.append(ui('p','No data yet.'));
+    if (metrics.length) {
+      const kpis = ui('dl');
+      kpis.className = 'live-kpis';
+      for (const [label,value] of metrics) {
+        const item = ui('div');
+        item.append(ui('dt',displayNames[label] || label),ui('dd',format.format(value)));
+        kpis.append(item);
+      }
+      card.append(kpis);
+      drawTrend(card,data,metrics[0][0]);
+    }
+    if (account.platform === 'tiktok' && !data.profile_stats_scope_granted) {
+      card.append(ui('small','Follower count requires approval for user.info.stats and account reconnection.'));
+    }
+    if (!data.series?.length && metrics.length) card.append(ui('small','This connector does not provide a time series for this report.'));
+    if (data.last_sync) card.append(ui('small','Last synced '+new Date(data.last_sync).toLocaleString()));
+    if (liveFilters.platform === 'all') card.append(button('View '+livePlatforms[account.platform],() => {
+      platformFilter.value = account.platform;
+      updateLiveFilters();
+    }));
+    return card;
+  }
+
+  const postReports = new Map();
+  function drawPosts() {
+    if (!contentOnly) return;
+    posts.replaceChildren(ui('h2','Recent posts'));
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate()-liveFilters.days);
+    const rows = [...postReports.values()].flat().filter(row => (!row.create_time || row.create_time*1000 >= cutoff)
+      && (row.title || row.id).toLowerCase().includes(search.toLowerCase()));
+    const available = rows.filter(row => Number.isFinite(row[sortBy === 'date' ? 'create_time' : sortBy]));
+    const key = sortBy === 'date' ? 'create_time' : sortBy;
+    available.sort((a,b) => b[key]-a[key]);
+    rows.splice(0,rows.length,...available,...rows.filter(row => !Number.isFinite(row[key])));
+    const controls = ui('div');
+    controls.className = 'live-tools';
+    const searchLabel = ui('label','Filter posts');
+    const input = ui('input');
+    input.type = 'search';
+    input.value = search;
+    input.onchange = () => { search = input.value; drawPosts(); posts.querySelector('input').focus(); };
+    searchLabel.append(input);
+    const sort = ui('label','Sort by');
+    const select = ui('select');
+    for (const [value,label] of [['date','Newest'],['view_count','Most views'],['like_count','Most likes'],['comment_count','Most comments'],['share_count','Most shares']]) {
+      const option = ui('option',label);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = sortBy;
+    select.onchange = () => { sortBy = select.value; drawPosts(); posts.querySelector('select').focus(); };
+    sort.append(select);
+    controls.append(searchLabel,sort);
+    posts.append(controls,ui('p','TikTok shows up to 20 recent public videos per account. Engagement is lifetime. Posts with an unavailable publication date are included.'));
+    if (!rows.length) {
+      posts.append(ui('p','No posts match these filters. TikTok is currently the only connector that supplies individual posts.'));
+      return;
+    }
+    const scroll = ui('div');
+    scroll.className = 'live-scroll';
+    const table = ui('table');
+    const head = ui('tr');
+    for (const name of ['Post','Account','Published','Views','Likes','Comments','Shares']) {
+      const cell = ui('th',name);
+      cell.scope = 'col';
+      head.append(cell);
+    }
+    const thead = ui('thead');
+    thead.append(head);
+    const tbody = ui('tbody');
+    for (const row of rows) {
+      const tr = ui('tr');
+      tr.append(ui('td',row.title||row.id),ui('td',row.account),
+        ui('td',row.create_time ? new Date(row.create_time*1000).toLocaleDateString() : 'Unavailable'));
+      for (const key of ['view_count','like_count','comment_count','share_count']) {
+        tr.append(ui('td',Number.isFinite(row[key]) ? format.format(row[key]) : '—'));
+      }
+      tbody.append(tr);
+    }
+    table.append(thead,tbody);
+    scroll.append(table);
+    posts.append(scroll);
+  }
+
+  async function fetchReport(account, card, requestVersion) {
+    const path = '/v1/workspaces/'+encodeURIComponent(workspace.value)+'/live/'+account.platform+'/metrics';
+    const query = new URLSearchParams({account:account.id,days:liveFilters.days});
+    let data;
+    try { data = await requestJSON(path+'?'+query); }
+    catch (error) { data = {error:error.message}; }
+    if (!root.isConnected || version !== requestVersion) return;
+    card.replaceWith(drawReport(account,data));
+    if (data.videos) postReports.set(account.id,data.videos.map(row => ({...row,account:account.name})));
+    drawPosts();
+  }
+
+  async function load() {
+    if (!root.isConnected || !workspace.value) return;
+    liveFilters.workspace = workspace.value;
+    const requestVersion = ++version;
+    reload.disabled = true;
+    status.textContent = 'Loading live data…';
+    reports.replaceChildren();
+    postReports.clear();
+    posts.replaceChildren();
+    try {
+      const path = '/v1/workspaces/'+encodeURIComponent(workspace.value)+'/live/accounts';
+      const accounts = await requestJSON(path);
+      if (!root.isConnected || version !== requestVersion) return;
+      const selected = accounts.filter(account => (liveFilters.platform==='all' || liveFilters.platform===account.platform)
+        && (!contentOnly || account.platform==='tiktok'));
+      if (!selected.length) {
+        status.textContent = contentOnly && liveFilters.platform!=='all' && liveFilters.platform!=='tiktok'
+          ? 'Post-level reporting is unavailable for the selected platform.'
+          : 'Not connected';
+        if (!contentOnly || liveFilters.platform==='all' || liveFilters.platform==='tiktok') {
+          reports.append(button('Manage connections',connect));
+        }
+        drawPosts();
+        return;
+      }
+      status.textContent = dateRangeLabel();
+      const cards = selected.map(account => drawReport(account));
+      reports.append(...cards);
+      for (let offset=0; offset<selected.length && version===requestVersion && root.isConnected; offset+=4) {
+        await Promise.all(selected.slice(offset,offset+4)
+          .map((account,index) => fetchReport(account,cards[offset+index],requestVersion)));
+      }
+    } catch(error) {
+      if (version !== requestVersion) return;
+      status.textContent = 'Error: '+error.message;
+      reports.append(button('Retry',load));
+    } finally {
+      if (version === requestVersion) reload.disabled = false;
+    }
+  }
+
+  workspace.onchange = reload.onclick = refreshLiveView = load;
+  try {
+    workspace.setOptions(await requestJSON('/v1/workspaces'),liveFilters.workspace);
+    if (workspace.value) await load();
+    else status.textContent = 'No workspace available.';
+  } catch(error) {
+    status.textContent = 'Error: '+error.message;
+    reload.onclick = () => openLiveDashboard(contentOnly);
+  }
+}
+
+if (!connectionMatch) {
+  show(10);
+  openLiveDashboard();
+}
+document.querySelectorAll('nav button')[10].addEventListener('click',()=>openLiveDashboard());
+document.querySelectorAll('nav button')[11].addEventListener('click',()=>openLiveDashboard(true));
 document.querySelectorAll('nav button')[1].addEventListener('click',openConnections);
 if (connectionMatch) {
   if (sourceMessage || hubspotMessage || facebookMessage || tiktokMessage) history.replaceState(null,'',location.pathname+location.hash);

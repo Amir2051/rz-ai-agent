@@ -13,6 +13,7 @@ import secrets
 import sqlite3
 import stat
 from time import time
+from typing import Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -34,6 +35,8 @@ GOOGLE_SCOPES = {
 NAMES = {'ga4': 'Google Analytics 4', 'search-console': 'Google Search Console', 'youtube': 'YouTube'}
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 EXPIRY = 600
+Platform = Literal['ga4', 'search-console', 'youtube', 'facebook', 'tiktok', 'hubspot']
+LIVE_RESOURCE = '/v1/workspaces/{workspace}/live'
 
 
 def protect(value, label):
@@ -71,6 +74,9 @@ def store():
                     workspace TEXT NOT NULL, source TEXT NOT NULL, property_id TEXT NOT NULL,
                     name TEXT NOT NULL, credential BLOB NOT NULL,
                     PRIMARY KEY (workspace,source,property_id))""")
+                conn.execute("""CREATE TABLE IF NOT EXISTS connection_sync (
+                    workspace TEXT NOT NULL, source TEXT NOT NULL, property_id TEXT NOT NULL,
+                    synced_at TEXT NOT NULL, PRIMARY KEY (workspace,source,property_id))""")
                 yield conn
         finally:
             conn.close()
@@ -270,7 +276,7 @@ class Selection(BaseModel):
     properties: list[str] = Field(min_length=1, max_length=200)
 
 
-def routes(db, current_user, origin, session_cookie):
+def routes(db, current_user, origin, session_cookie, live_tools=None):
     router = APIRouter()
 
     def session(request):
@@ -438,7 +444,8 @@ def routes(db, current_user, origin, session_cookie):
                     (workspace,source,prop,record['properties'][prop],protect(credential,label)))
         return {'connected':len(selected)}
 
-    hubspot_sources.register(router, current_user, origin, require_manager, session, store, protect, reveal)
+    hubspot_report = hubspot_sources.register(
+        router, current_user, origin, require_manager, session, store, protect, reveal)
     facebook_status, facebook_report = facebook_sources.register(
         router, current_user, origin, require_manager, session, store, protect, reveal)
 
@@ -463,6 +470,72 @@ def routes(db, current_user, origin, session_cookie):
         else:
             return report(workspace, source, property_id, days=days, user=user)
         return {**data, 'start':today, 'end':today, 'metric_basis':basis}
+
+    @router.get(LIVE_RESOURCE + '/accounts')
+    def live_accounts(workspace: UUID, user=Depends(current_user)):
+        require_manager(workspace, user)
+        with store() as conn:
+            rows = conn.execute("""
+                SELECT c.source,c.property_id,c.name,s.synced_at FROM connections c
+                LEFT JOIN connection_sync s USING (workspace,source,property_id)
+                WHERE c.workspace=? ORDER BY c.source,c.name,c.property_id
+            """, (str(workspace),)).fetchall()
+        return [
+            {'platform': source, 'id': account, 'name': name, 'last_sync': synced}
+            for source, account, name, synced in rows
+        ]
+
+    @router.get(LIVE_RESOURCE + '/{platform}/metrics')
+    def live_metrics(workspace: UUID, platform: Platform,
+                     account: str = Query(min_length=1, max_length=2048),
+                     days: int = Query(28, ge=1, le=90), user=Depends(current_user)):
+        require_manager(workspace, user)
+        identity = (str(workspace), platform, account)
+        with store() as conn:
+            exists = conn.execute(
+                'SELECT 1 FROM connections WHERE workspace=? AND source=? AND property_id=?', identity,
+            ).fetchone()
+        if not exists:
+            raise HTTPException(404, 'Account not connected')
+        if platform == hubspot_sources.SOURCE:
+            data = hubspot_report(workspace, user)
+            labels = {'contacts': 'Contacts returned', 'deals': 'Deals returned'}
+            metrics = {label: len(data[key]['rows']) for key, label in labels.items() if data[key]['rows']}
+            data = {'metrics': metrics, 'metric_basis': 'Latest CRM records returned, up to 10 per type'}
+        elif platform in GOOGLE_SCOPES:
+            data = report(workspace, platform, account, series=True, days=days, user=user)
+        else:
+            data = channel_report(workspace, platform, account, days=days, user=user)
+        synced = datetime.now(timezone.utc).isoformat()
+        with store() as conn:
+            conn.execute("""
+                INSERT INTO connection_sync (workspace,source,property_id,synced_at)
+                SELECT workspace,source,property_id,? FROM connections
+                WHERE workspace=? AND source=? AND property_id=?
+                ON CONFLICT(workspace,source,property_id) DO UPDATE SET synced_at=excluded.synced_at
+            """, (synced, *identity))
+        return {**data, 'last_sync': synced}
+
+    @router.delete(LIVE_RESOURCE + '/{platform}/accounts')
+    def remove_account(workspace: UUID, platform: Platform, request: Request,
+                       account: str = Query(min_length=1, max_length=2048), user=Depends(current_user)):
+        origin(request)
+        require_manager(workspace, user)
+        if platform == tiktok_sources.SOURCE:
+            raise HTTPException(400, 'Use TikTok disconnect to revoke the grant')
+        identity = (str(workspace), platform, account)
+        with store() as conn:
+            removed = conn.execute(
+                'DELETE FROM connections WHERE workspace=? AND source=? AND property_id=? RETURNING property_id',
+                identity,
+            ).fetchone()
+            conn.execute('DELETE FROM connection_sync WHERE workspace=? AND source=? AND property_id=?', identity)
+        if not removed:
+            raise HTTPException(404, 'Account not connected')
+        return {'disconnected': True}
+
+    if live_tools is not None:
+        live_tools.update(accounts=live_accounts, metrics=live_metrics)
 
     channel_director.register(router, current_user, origin, channel_connections, channel_report)
     return router,finish

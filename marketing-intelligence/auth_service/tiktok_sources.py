@@ -281,6 +281,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
                 except (httpx.HTTPError, ValueError):
                     raise HTTPException(502, 'TikTok could not revoke access. Retry or remove access in TikTok.') from None
             conn.execute('DELETE FROM connections WHERE workspace=? AND source=? AND property_id=?', params)
+            conn.execute('DELETE FROM connection_sync WHERE workspace=? AND source=? AND property_id=?', params)
             # Discard any already-authorized selection that could restore the revoked grant.
             for key, value in conn.execute("SELECT id,payload FROM pending WHERE phase='select'").fetchall():
                 pending = reveal(value, key)
