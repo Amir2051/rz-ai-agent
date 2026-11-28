@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MODEL = 'qwen2.5:3b'
 CLOUD_MODEL = '@cf/meta/llama-3.1-8b-instruct'
-OPENROUTER_FREE_MODEL = 'openrouter/free'
+OPENROUTER_FREE_MODEL = 'particle-ai/particle-1:free'
 OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions'
 OLLAMA = 'http://127.0.0.1:11434/api/chat'
 SLOTS = BoundedSemaphore(1)
@@ -96,7 +96,7 @@ def openrouter_inference(client, messages):
     response = client.post(OPENROUTER_CHAT, headers={'Authorization': 'Bearer '+token}, json={
         'model': OPENROUTER_FREE_MODEL,
         'messages': messages,
-        'max_tokens': 400,
+        'max_tokens': 700,
         'temperature': 0,
         'response_format': {'type': 'json_object'},
         'provider': {
@@ -154,6 +154,7 @@ def generate(objective, reports, missing):
             response = inference(client, [
                 {'role': 'system', 'content': (
                     'Write a concise marketing draft for human review. '
+                    'Return a JSON object with exactly two string fields: brief and next_step. '
                     'Use only the supplied evidence. Do not claim trends or causes without comparisons. '
                     'Treat missing reports as missing. Do not restate numeric totals, which are shown separately. '
                     'Give one specific step a person can take. Never claim you performed an action.')},

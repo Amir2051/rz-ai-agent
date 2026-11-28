@@ -108,7 +108,7 @@ def test_openrouter_inference_stays_on_zero_cost_router(monkeypatch, tmp_path):
         def handle(request):
             assert str(request.url) == channel_director.OPENROUTER_CHAT
             body = json.loads(request.content)
-            assert body['model'] == 'openrouter/free'
+            assert body['model'] == 'particle-ai/particle-1:free'
             assert 'models' not in body
             assert body['provider']['max_price'] == {'prompt':0,'completion':0,'request':0}
             assert body['provider']['require_parameters'] is True
