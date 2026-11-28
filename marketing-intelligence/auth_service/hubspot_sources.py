@@ -7,7 +7,7 @@ from pathlib import Path
 import secrets
 import stat
 from time import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
@@ -22,10 +22,21 @@ PHASE = 'hubspot-authorize'
 COOKIE = '__Host-mi_hubspot_source'
 EXPIRY = 600
 SCOPES = ('oauth', 'crm.objects.contacts.read', 'crm.objects.deals.read')
-CALLBACK = 'https://marketing.safenestt.com/oauth/hubspot/callback'
+CALLBACK_PATH = '/oauth/hubspot/callback'
+DEFAULT_ORIGIN = 'https://marketing.safenestt.com'
+CALLBACK = DEFAULT_ORIGIN + CALLBACK_PATH
 API = 'https://api.hubapi.com'
 TOKEN = API + '/oauth/2026-03/token'
 RESOURCE = '/v1/workspaces/{workspace}/hubspot'
+
+
+def callback():
+    origin = os.getenv('MI_APP_ORIGIN', DEFAULT_ORIGIN).rstrip('/')
+    parsed = urlsplit(origin)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None
+            or parsed.path or parsed.query or parsed.fragment):
+        raise HTTPException(503, 'HubSpot OAuth origin is not configured')
+    return origin + CALLBACK_PATH
 
 
 def config():
@@ -123,7 +134,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
             connection.execute('INSERT INTO pending VALUES (?,?,?,?,?)',
                                (key, PHASE, sid, now+EXPIRY, protect(str(workspace), key)))
         response = JSONResponse({'url': 'https://app.hubspot.com/oauth/authorize?' + urlencode({
-            'client_id': credentials['client_id'], 'redirect_uri': CALLBACK,
+            'client_id': credentials['client_id'], 'redirect_uri': callback(),
             'scope': ' '.join(SCOPES), 'state': state,
         })}, headers={'Cache-Control': 'no-store'})
         response.set_cookie(COOKIE, state, max_age=EXPIRY, secure=True, httponly=True, samesite='lax')
@@ -157,7 +168,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
                 return back('denied')
             with provider() as client:
                 _, refresh = grant(client, config(), grant_type='authorization_code',
-                                   redirect_uri=CALLBACK, code=code)
+                                   redirect_uri=callback(), code=code)
             if not refresh:
                 raise ValueError('Missing HubSpot refresh token')
             with store() as connection:

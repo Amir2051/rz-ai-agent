@@ -147,3 +147,13 @@ def test_hubspot_rejects_wrong_account_or_scope(clients, monkeypatch, portal, ex
     assert 'hubspot=failed' in callback(client, begin(client)).headers['location']
     assert client.get(PATH).json()['portal_id'] is None
     assert client.get(PATH+'/summary').status_code == 404
+
+
+def test_hubspot_start_uses_staging_callback(clients, monkeypatch):
+    client, _, _ = clients
+    monkeypatch.setenv('MI_APP_ORIGIN', 'https://marketing-stage.safenestt.com')
+    client.cookies.set(COOKIE, 'owner-a')
+    response = client.post(PATH + '/start', headers={'Origin': ORIGIN})
+    assert response.status_code == 200
+    query = parse_qs(urlsplit(response.json()['url']).query)
+    assert query['redirect_uri'] == ['https://marketing-stage.safenestt.com/oauth/hubspot/callback']
