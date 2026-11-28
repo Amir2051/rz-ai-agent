@@ -182,6 +182,11 @@ def login(payload: Credentials, request: Request, response: Response):
         if activation.has_confirmed_mfa(conn, row[0]):
             _challenge(response, activation.create_challenge(conn, row[0]))
             return {'mfa_required': True, 'owner_enrollment': False}
+        if (email == activation.OWNER
+                and os.getenv('MI_APP_ORIGIN') == 'https://marketing-stage.safenestt.com'
+                and os.getenv('MI_STAGING_OWNER_ENROLLMENT') == '1'):
+            _challenge(response, activation.create_challenge(conn, row[0], owner_enrollment=True))
+            return {'mfa_required': True, 'owner_enrollment': True}
         _clear_cookie(response, CHALLENGE)
         return _issue_session(conn, row[0], response)
 
