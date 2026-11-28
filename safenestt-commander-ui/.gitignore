@@ -1,0 +1,9 @@
+usage-controls/access-config.json
+*.sqlite*
+*.log
+*.jsonl
+*.bak
+usage-controls/rollback/
+usage-controls/*candidate*
+usage-controls/*profile*.json
+usage-controls/*.yaml

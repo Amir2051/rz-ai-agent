@@ -1,0 +1,9 @@
+{
+  "dailyToolCalls": 5000,
+  "concurrentSessions": 5,
+  "defaultTimeoutSeconds": 120,
+  "paidAI": false,
+  "auditEnabled": true,
+  "alertsEnabled": true,
+  "alertPercent": 80
+}

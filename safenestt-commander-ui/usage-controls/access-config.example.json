@@ -1,0 +1,6 @@
+{
+  "origin": "https://commander.example.invalid",
+  "issuer": "https://example.cloudflareaccess.com",
+  "audience": "replace-with-access-application-audience",
+  "owners": ["replace-with-sha256-of-owner-email"]
+}
