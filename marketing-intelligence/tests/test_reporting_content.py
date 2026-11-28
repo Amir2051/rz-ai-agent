@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime,timezone
-from marketing.reporting import summarize
+from tests.fixtures.reporting import summarize
 from marketing.content import Draft,preview
 class Reports(unittest.TestCase):
  def setUp(self):

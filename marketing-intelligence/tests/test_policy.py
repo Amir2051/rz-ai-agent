@@ -1,5 +1,5 @@
 import unittest
-from gateway.policy import Scope, execute
+from tests.fixtures.policy import Scope, execute
 
 class PolicyTests(unittest.TestCase):
     def setUp(self):

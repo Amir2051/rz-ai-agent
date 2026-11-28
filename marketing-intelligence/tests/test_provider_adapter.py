@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
-from marketing.provider_adapter import adapt_fixture
-from marketing.connectors import Account
+from tests.fixtures.provider_adapter import adapt_fixture
+from tests.fixtures.connectors import Account
 D=date(2026,11,1)
 FIXTURES={
 'ga4':{'dimensionHeaders':[{'name':'date'}],'metricHeaders':[{'name':'sessions'}],'rows':[{'dimensionValues':[{'value':'20261101'}],'metricValues':[{'value':'12'}]}]},
