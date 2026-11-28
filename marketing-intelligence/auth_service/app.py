@@ -112,16 +112,30 @@ async def security(request, call_next):
     return response
 
 
+def _mfa_enabled():
+    return os.getenv('MI_MFA_ENABLED') != '0'
+
+
+def _require_mfa_enabled():
+    if not _mfa_enabled():
+        raise HTTPException(404, 'MFA is disabled')
+
+
 @app.get('/', response_class=HTMLResponse)
 def home(request: Request):
     try:
         user = current_user(request)
     except HTTPException as e:
         if e.status_code == 401:
-            return (ROOT / 'control-center/login.html').read_text().replace('data-google-enabled="0"', 'data-google-enabled="1"' if _google_available() else 'data-google-enabled="0"')
+            page = (ROOT / 'control-center/login.html').read_text()
+            if _google_available():
+                page = page.replace('data-google-enabled="0"', 'data-google-enabled="1"')
+            if not _mfa_enabled():
+                page = page.replace('data-mfa-enabled="1"', 'data-mfa-enabled="0"')
+            return page
         raise
     dashboard = (ROOT / 'control-center/index.html').read_text()
-    if user['email'].lower() == activation.OWNER and _google_available():
+    if _mfa_enabled() and user['email'].lower() == activation.OWNER and _google_available():
         with db('marketing_registration') as conn:
             linked = conn.execute(
                 "SELECT 1 FROM auth_external_identities WHERE provider='google' AND user_id=%s",
@@ -179,10 +193,10 @@ def login(payload: Credentials, request: Request, response: Response):
             valid = False
         if not row or not valid:
             raise HTTPException(401, 'Invalid credentials')
-        if activation.has_confirmed_mfa(conn, row[0]):
+        if _mfa_enabled() and activation.has_confirmed_mfa(conn, row[0]):
             _challenge(response, activation.create_challenge(conn, row[0]))
             return {'mfa_required': True, 'owner_enrollment': False}
-        if (email == activation.OWNER
+        if (_mfa_enabled() and email == activation.OWNER
                 and os.getenv('MI_APP_ORIGIN') == 'https://marketing-stage.safenestt.com'
                 and os.getenv('MI_STAGING_OWNER_ENROLLMENT') == '1'):
             _challenge(response, activation.create_challenge(conn, row[0], owner_enrollment=True))
@@ -224,6 +238,7 @@ def _mfa_attempt_allowed(conn, user_id):
 
 @app.post('/v1/auth/mfa/enroll')
 def mfa_enroll(request: Request, response: Response):
+    _require_mfa_enabled()
     origin(request)
     with db() as conn:
         record = _challenge_account(conn, request)
@@ -237,6 +252,7 @@ def mfa_enroll(request: Request, response: Response):
 
 
 def _finish_mfa(request, response, code, *, enrollment):
+    _require_mfa_enabled()
     origin(request)
     with db() as conn:
         record = _challenge_account(conn, request)
@@ -348,6 +364,8 @@ def google_link_start(payload: OwnerLinkProof, request: Request, response: Respo
     origin(request)
     if user['email'].lower() != activation.OWNER:
         raise HTTPException(403, 'Owner account required')
+    if not _mfa_enabled():
+        raise HTTPException(403, 'Owner Google linking is unavailable while MFA is disabled')
     prepared = google_login.prepare(_google_config()['client_id'])
     throttle(activation.OWNER)
     with db() as conn:
@@ -422,6 +440,8 @@ def google_callback(request: Request):
     if not attempt:
         raise HTTPException(400, 'Invalid authorization state')
     if attempt.owner_session_hash is not None:
+        if not _mfa_enabled():
+            raise HTTPException(403, 'Owner Google linking is unavailable while MFA is disabled')
         session = request.cookies.get(COOKIE, '')
         if not session or not hmac.compare_digest(digest(session), attempt.owner_session_hash):
             raise HTTPException(401, 'Sign in required')
@@ -438,7 +458,7 @@ def google_callback(request: Request):
         raise HTTPException(400, 'Identity not eligible') from None
     with db() as conn:
         redirect = RedirectResponse('/', status_code=303)
-        if activation.has_confirmed_mfa(conn, user_id):
+        if _mfa_enabled() and activation.has_confirmed_mfa(conn, user_id):
             redirect = RedirectResponse('/?mfa=verify', status_code=303)
             previous_session = request.cookies.get(COOKIE, '')
             if previous_session:

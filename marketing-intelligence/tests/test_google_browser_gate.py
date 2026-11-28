@@ -78,3 +78,17 @@ def test_staging_owner_enrollment_requires_valid_password(monkeypatch):
         assert pending.json() == {'mfa_required': True, 'owner_enrollment': True}
         assert pending.cookies[auth.CHALLENGE] == 'enrollment'
         assert auth.COOKIE not in pending.cookies
+
+
+def test_disabled_mfa_routes_do_not_accept_existing_challenges(monkeypatch):
+    from auth_service import app as auth
+
+    origin = 'https://marketing-stage.safenestt.com'
+    monkeypatch.setenv('MI_APP_ORIGIN', origin)
+    monkeypatch.setenv('MI_MFA_ENABLED', '0')
+    with TestClient(auth.app, base_url=origin) as client:
+        client.cookies.set(auth.CHALLENGE, 'previous-challenge')
+        for action in ('enroll', 'confirm', 'verify'):
+            response = client.post('/v1/auth/mfa/' + action, json={'code': '123456'},
+                                   headers={'Origin': origin})
+            assert response.status_code == 404
