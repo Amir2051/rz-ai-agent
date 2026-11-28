@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from threading import BoundedSemaphore
 from uuid import UUID
 
@@ -90,7 +91,8 @@ def inference(client, messages):
     fd = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd) as secret:
         mode = os.fstat(secret.fileno())
-        if mode.st_mode & 0o777 != 0o600 or mode.st_uid != os.getuid():
+        if (not stat.S_ISREG(mode.st_mode) or stat.S_IMODE(mode.st_mode) != 0o600
+                or mode.st_uid != os.getuid()):
             raise ValueError('Workers AI token is not private')
         token = secret.read(512).strip()
     if not re.fullmatch('[A-Za-z0-9_-]{20,200}', token):
