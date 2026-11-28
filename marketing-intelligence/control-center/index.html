@@ -565,6 +565,12 @@ const searchParams = new URLSearchParams(location.search);
 const sourceMessage = searchParams.get('google_source');
 const hubspotMessage = searchParams.get('hubspot');
 const facebookMessage = searchParams.get('facebook');
+const tiktokMessage = searchParams.get('tiktok');
+const tiktokMessages = {
+  expired:'Start TikTok authorization again. The request expired or the session changed.',
+  denied:'TikTok authorization was cancelled.',
+  failed:'TikTok authorization failed. Check the app configuration and read permissions.',
+};
 const facebookMessages = {
   expired:'Start Facebook authorization again. The request expired or the session changed.',
   denied:'Facebook authorization was cancelled.',
@@ -579,7 +585,7 @@ const hubspotMessages = {
 };
 const connectionMatch = location.hash.match(/^#connected(?:\/([A-Za-z0-9_-]{43}))?$/);
 let pendingConnection = connectionMatch ? connectionMatch[1] : null;
-let connectionMessage = facebookMessages[facebookMessage] || hubspotMessages[hubspotMessage] || sourceErrors[sourceMessage] || '';
+let connectionMessage = tiktokMessages[tiktokMessage] || facebookMessages[facebookMessage] || hubspotMessages[hubspotMessage] || sourceErrors[sourceMessage] || '';
 
 function connectionElement(tag, value) {
   const element = document.createElement(tag);
@@ -606,13 +612,14 @@ async function openConnections() {
     {id:'search-console', name:'Google Search Console', mark:'SC', single:'site', description:'See how your verified sites perform in Google Search.', item:'sites'},
     {id:'youtube', name:'YouTube', mark:'YT', single:'channel', description:'Read views and watch time for your selected YouTube channels.', item:'channels'},
     {id:'facebook', name:'Facebook Pages', mark:'FB', single:'Page', description:'Read follower counts for the Facebook Pages you select.', item:'Pages'},
+    {id:'tiktok', name:'TikTok', mark:'TT', single:'account', item:'accounts', description:'Read public video views and engagement for the TikTok account you authorize.'},
     {id:'hubspot', name:'HubSpot', mark:'HS', single:'account', description:'Bring contacts and deals into your workspace’s CRM view.', item:'accounts'},
   ];
   const heading = el('header');
   heading.className = 'connections-heading';
   heading.append(el('p','Read-only integrations'),
     el('h1','Connected accounts'),
-    el('p','Choose which Google properties, YouTube channels, Facebook Pages, and HubSpot account this workspace can read.'));
+    el('p','Choose which Google properties, YouTube channels, Facebook Pages, TikTok accounts, and HubSpot account this workspace can read.'));
   const status = el('p',connectionMessage);
   status.className = 'connections-message';
   status.setAttribute('role','status');
@@ -691,6 +698,27 @@ async function openConnections() {
           button.className = 'connection-report-link';
           button.setAttribute('aria-label','View Facebook followers for '+name);
           item.append(button,metric);
+        } else if (provider.id==='tiktok' && !selecting) {
+          const metric = el('small');
+          metric.setAttribute('role','status');
+          const button = action(name,async () => {
+            button.disabled = true;
+            metric.textContent = 'Loading public video metrics…';
+            try {
+              const result = await requestJSON(base+'/tiktok/report?account='+encodeURIComponent(record.id));
+              const {videos_sampled, view_count, like_count, comment_count, share_count} = result.metrics;
+              const format = new Intl.NumberFormat();
+              const counts = [[view_count,'views'],[like_count,'likes'],[comment_count,'comments'],[share_count,'shares']]
+                .filter(([count]) => Number.isFinite(count)).map(([count,label]) => format.format(count)+' '+label);
+              metric.textContent = videos_sampled
+                ? 'Latest '+format.format(videos_sampled)+' public videos · '+(counts.length ? counts.join(', ')+' lifetime' : 'Counts unavailable')
+                : 'No public videos returned';
+            } catch(error) { metric.textContent = error.message; }
+            finally { button.disabled = false; }
+          });
+          button.className = 'connection-report-link';
+          button.setAttribute('aria-label','View TikTok video metrics for '+name);
+          item.append(button,metric);
         } else item.textContent = name;
         if (!firebase && provider.id==='ga4' && name!==record.name) item.append(el('small','Firebase'));
         list.append(item);
@@ -716,7 +744,7 @@ async function openConnections() {
           if (revision!==activeRevision || !container.isConnected) return;
           connect.disabled = true;
           message('');
-          const path = ['hubspot','facebook'].includes(provider.id) ? base+'/'+provider.id+'/start' : base+'/google-sources/'+provider.id+'/start';
+          const path = ['hubspot','facebook','tiktok'].includes(provider.id) ? base+'/'+provider.id+'/start' : base+'/google-sources/'+provider.id+'/start';
           try {
             const result = await requestJSON(path,{method:'POST'});
             if (revision===activeRevision && container.isConnected) location.assign(result.url);
@@ -746,7 +774,7 @@ async function openConnections() {
     const google = requestJSON(base+'/google-sources').then(records=>{
       if (!current()) return;
       for (const [index,provider] of providers.entries()) {
-        if (['hubspot','facebook'].includes(provider.id)) continue;
+        if (['hubspot','facebook','tiktok'].includes(provider.id)) continue;
         const saved = records.filter(record=>record.source===provider.id);
         const info = saved.length ? {label:'Connected',state:'connected',records:saved}
           : {label:'Not connected',state:'unsaved',note:'No '+provider.item+' selected yet.'};
@@ -755,7 +783,7 @@ async function openConnections() {
     }).catch(()=>{
       if (!current()) return;
       for (const [index,provider] of providers.entries()) {
-        if (!['hubspot','facebook'].includes(provider.id)) cards.children[index].replaceWith(drawCard(provider,unavailable,base,version));
+        if (!['hubspot','facebook','tiktok'].includes(provider.id)) cards.children[index].replaceWith(drawCard(provider,unavailable,base,version));
       }
     });
     const hubspot = requestJSON(base+'/hubspot').then(details=>{
@@ -776,7 +804,16 @@ async function openConnections() {
         : details.configured ? {label:'Not connected',state:'unsaved',note:'No Facebook Pages selected yet.'}
         : {label:'Setup required',state:'setup',note:'An administrator must configure Facebook OAuth.'});
     }).catch(()=>showFacebook(unavailable));
-    await Promise.all([google,hubspot,facebook]);
+    const tiktokIndex = providers.findIndex(provider=>provider.id==='tiktok');
+    const showTikTok = info => {
+      if (current()) cards.children[tiktokIndex].replaceWith(drawCard(providers[tiktokIndex],info,base,version));
+    };
+    const tiktok = requestJSON(base+'/tiktok').then(details=>{
+      showTikTok(details.accounts.length ? {label:'Connected',state:'connected',records:details.accounts}
+        : details.configured ? {label:'Not connected',state:'unsaved',note:'No TikTok account selected yet.'}
+        : {label:'Setup required',state:'setup',note:'An administrator must configure TikTok OAuth.'});
+    }).catch(()=>showTikTok(unavailable));
+    await Promise.all([google,hubspot,facebook,tiktok]);
     if (current()) cards.removeAttribute('aria-busy');
   }
 
@@ -1519,7 +1556,7 @@ if (!connectionMatch) {
 }
 document.querySelectorAll('nav button')[1].addEventListener('click',openConnections);
 if (connectionMatch) {
-  if (sourceMessage || hubspotMessage) history.replaceState(null,'',location.pathname+location.hash);
+  if (sourceMessage || hubspotMessage || facebookMessage || tiktokMessage) history.replaceState(null,'',location.pathname+location.hash);
   show(1);
   openConnections();
 }

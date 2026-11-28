@@ -1,7 +1,7 @@
 """Read-only Google data grants, separate from Google identity sign-in."""
 
 import base64
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from contextlib import contextmanager
 import hashlib
 import hmac
@@ -21,7 +21,7 @@ import httpx
 from pydantic import BaseModel, Field
 from uuid import UUID
 
-from auth_service import activation, channel_director, facebook_sources, google_login, hubspot_sources
+from auth_service import activation, channel_director, facebook_sources, google_login, hubspot_sources, tiktok_sources
 
 STATE_PREFIX = 'mi-source-'
 STATE_COOKIE = '__Host-mi_google_source'
@@ -398,7 +398,8 @@ def routes(db, current_user, origin, session_cookie):
             raise HTTPException(404,'Google selection expired')
         record = reveal(row[0],key)
         require_manager(UUID(record['workspace']),user)
-        return {'workspace':record['workspace'],'source':facebook_sources.DISPLAY_NAME if record['source']==facebook_sources.SOURCE else NAMES[record['source']],
+        names = {**NAMES, facebook_sources.SOURCE:facebook_sources.DISPLAY_NAME, tiktok_sources.SOURCE:tiktok_sources.DISPLAY_NAME}
+        return {'workspace':record['workspace'],'source':names[record['source']],
                 'properties':[{'id':prop,'name':name} for prop,name in record['properties'].items()]}
 
     @router.post('/v1/google-source-selection')
@@ -425,7 +426,12 @@ def routes(db, current_user, origin, session_cookie):
                 raise HTTPException(404,'Google selection expired')
             for prop in selected:
                 label=json.dumps([workspace,source,prop],separators=(',',':'))
-                credential = record['page_credentials'][prop] if source == facebook_sources.SOURCE else record['refresh']
+                if source == facebook_sources.SOURCE:
+                    credential = record['page_credentials'][prop]
+                elif source == tiktok_sources.SOURCE:
+                    credential = record['account_credentials'][prop]
+                else:
+                    credential = record['refresh']
                 conn.execute("""INSERT INTO connections VALUES (?,?,?,?,?)
                     ON CONFLICT(workspace,source,property_id) DO UPDATE
                     SET name=excluded.name,credential=excluded.credential""",
@@ -436,18 +442,27 @@ def routes(db, current_user, origin, session_cookie):
     facebook_status, facebook_report = facebook_sources.register(
         router, current_user, origin, require_manager, session, store, protect, reveal)
 
+    tiktok_status, tiktok_report = tiktok_sources.register(
+        router, current_user, origin, require_manager, session, store, protect, reveal)
+
     def channel_connections(workspace, user):
         records = connected(workspace, user)
-        facebook = facebook_status(workspace, user)
-        return records + [{**page, 'source':facebook_sources.SOURCE} for page in facebook['pages']]
+        pages = facebook_status(workspace, user)['pages']
+        accounts = tiktok_status(workspace, user)['accounts']
+        return records + [{**page, 'source':facebook_sources.SOURCE} for page in pages] + [
+            {**account, 'source':tiktok_sources.SOURCE} for account in accounts]
 
     def channel_report(workspace, source, property_id, *, days, user):
-        if source != facebook_sources.SOURCE:
-            return report(workspace, source, property_id, days=days, user=user)
-        from datetime import datetime, timezone
         today = datetime.now(timezone.utc).date().isoformat()
-        return {**facebook_report(workspace, property_id, user), 'start':today, 'end':today,
-                'metric_basis':'Current Page follower count as of the report date'}
+        if source == facebook_sources.SOURCE:
+            data = facebook_report(workspace, property_id, user)
+            basis = 'Current Page follower count as of the report date'
+        elif source == tiktok_sources.SOURCE:
+            data = tiktok_report(workspace, property_id, user)
+            basis = 'Lifetime totals for up to 20 latest public videos, observed on the report date'
+        else:
+            return report(workspace, source, property_id, days=days, user=user)
+        return {**data, 'start':today, 'end':today, 'metric_basis':basis}
 
     channel_director.register(router, current_user, origin, channel_connections, channel_report)
     return router,finish
