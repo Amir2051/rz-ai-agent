@@ -713,12 +713,26 @@ async function openConnections() {
               metric.textContent = videos_sampled
                 ? 'Latest '+format.format(videos_sampled)+' public videos · '+(counts.length ? counts.join(', ')+' lifetime' : 'Counts unavailable')
                 : 'No public videos returned';
+              const followers = result.profile?.follower_count;
+              if (Number.isFinite(followers)) metric.textContent += ' · '+format.format(followers)+' followers';
+              else if (!result.profile_stats_scope_granted) metric.textContent += ' · Follower metrics require TikTok approval for user.info.stats and reconnection.';
+              else metric.textContent += ' · Follower count unavailable from TikTok.';
             } catch(error) { metric.textContent = error.message; }
             finally { button.disabled = false; }
           });
           button.className = 'connection-report-link';
           button.setAttribute('aria-label','View TikTok video metrics for '+name);
-          item.append(button,metric);
+          const disconnect = action('Disconnect', async () => {
+            if (!window.confirm('Disconnect '+name+' from this workspace?')) return;
+            disconnect.disabled = true;
+            try {
+              await requestJSON(base+'/tiktok/accounts/'+encodeURIComponent(record.id),{method:'DELETE'});
+              await refresh();
+            } catch(error) { metric.textContent = error.message; }
+            finally { disconnect.disabled = false; }
+          });
+          disconnect.setAttribute('aria-label','Disconnect TikTok account '+name);
+          item.append(button,disconnect,metric);
         } else item.textContent = name;
         if (!firebase && provider.id==='ga4' && name!==record.name) item.append(el('small','Firebase'));
         list.append(item);
@@ -731,6 +745,7 @@ async function openConnections() {
       content.append(el('p',info.note));
     }
 
+    if (provider.id==='tiktok') content.append(el('small','Ads require a separate approved TikTok for Business connection. Posting is unavailable.'));
     card.append(head,title,content);
     if (!selecting && info.state!=='setup' && info.state!=='loading') {
       const footer = el('div');

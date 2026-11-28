@@ -24,6 +24,8 @@ PHASE = 'tiktok-authorize'
 COOKIE = '__Host-mi_tiktok_source'
 EXPIRY = 600
 SCOPES = ('user.info.basic', 'video.list')
+STATS_SCOPE = 'user.info.stats'
+PROFILE_METRICS = ('follower_count', 'following_count', 'likes_count', 'video_count')
 API = 'https://open.tiktokapis.com'
 METRICS = ('view_count', 'like_count', 'comment_count', 'share_count')
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,200}')
@@ -76,12 +78,13 @@ def payload(response):
 
 def token_grant(provider, credentials, **parameters):
     result = payload(provider.post(API + '/v2/oauth/token/', data={**credentials, **parameters}))
-    if not set(SCOPES).issubset(result['scope'].split(',')):
+    scopes = result['scope'].split(',')
+    if not set(SCOPES).issubset(scopes):
         raise ValueError('TikTok did not grant the required read scopes')
     account = result['open_id']
     if not isinstance(account, str) or not IDENTIFIER.fullmatch(account):
         raise ValueError('Invalid TikTok account')
-    grant = {'open_id': account}
+    grant = {'open_id': account, 'scopes': scopes}
     for name in ('access_token', 'refresh_token'):
         token = result[name]
         if not isinstance(token, str) or not 1 <= len(token) <= 8192:
@@ -100,28 +103,48 @@ def bearer(grant):
     return {'Authorization': 'Bearer ' + grant['access_token']}
 
 
-def account_name(provider, grant):
+def profile(provider, grant):
+    fields = ('open_id', 'display_name')
+    if STATS_SCOPE in grant.get('scopes', ()):
+        fields += PROFILE_METRICS
     user = payload(provider.get(API + '/v2/user/info/', headers=bearer(grant),
-                                params={'fields': 'open_id,display_name'}))['data']['user']
+                                params={'fields': ','.join(fields)}))['data']['user']
     name = user.get('display_name')
     if user.get('open_id') != grant['open_id'] or not isinstance(name, str) or not 1 <= len(name) <= 500:
         raise ValueError('Invalid TikTok profile')
-    return name
+    result = {'open_id': grant['open_id'], 'display_name': name}
+    for field in fields[2:]:
+        value = user.get(field)
+        if type(value) is int and value >= 0:
+            result[field] = value
+    return result
 
 
-def video_metrics(provider, grant):
+def video_report(provider, grant):
+    fields = ('id', 'title', 'create_time', *METRICS)
     data = payload(provider.post(API + '/v2/video/list/', headers=bearer(grant),
-                                 params={'fields': ','.join(('id', *METRICS))},
+                                 params={'fields': ','.join(fields)},
                                  json={'max_count': 20}))['data']
     videos = data['videos']
-    if not isinstance(videos, list) or len(videos) > 20 or any(not isinstance(row, dict) for row in videos):
+    if not isinstance(videos, list) or len(videos) > 20:
         raise ValueError('Invalid TikTok video list')
-    result = {'videos_sampled': len(videos)}
+    rows = []
+    for row in videos:
+        if not isinstance(row, dict) or not IDENTIFIER.fullmatch(str(row.get('id', ''))):
+            raise ValueError('Invalid TikTok video')
+        video = {'id': str(row['id'])}
+        if isinstance(row.get('title'), str):
+            video['title'] = row['title'][:500]
+        for field in ('create_time', *METRICS):
+            value = row.get(field)
+            if type(value) is int and value >= 0:
+                video[field] = value
+        rows.append(video)
+    metrics = {'videos_sampled': len(rows)}
     for metric in METRICS:
-        values = [row.get(metric) for row in videos]
-        if values and all(type(value) is int and value >= 0 for value in values):
-            result[metric] = sum(values)
-    return result
+        if rows and all(metric in row for row in rows):
+            metrics[metric] = sum(row[metric] for row in rows)
+    return {'metrics': metrics, 'videos': rows, 'has_more': data.get('has_more') is True}
 
 
 def register(router, current_user, origin, require_manager, session, store, protect, reveal):
@@ -147,7 +170,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
         key, sid, now = activation.digest(state), session(request), int(time())
         url = 'https://www.tiktok.com/v2/auth/authorize/?' + urlencode({
             'client_key': credentials['client_key'], 'redirect_uri': callback(),
-            'scope': ','.join(SCOPES), 'state': state, 'response_type': 'code',
+            'scope': ','.join((*SCOPES, STATS_SCOPE) if os.getenv('MI_TIKTOK_PROFILE_STATS') == '1' else SCOPES), 'state': state, 'response_type': 'code',
         })
         with store() as conn:
             conn.execute('DELETE FROM pending WHERE expires_at<=? OR (session_digest=? AND phase=?)', (now, sid, PHASE))
@@ -184,7 +207,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
             with client() as provider:
                 grant = token_grant(provider, config(), grant_type='authorization_code',
                                     code=code, redirect_uri=callback())
-                name = account_name(provider, grant)
+                name = profile(provider, grant)['display_name']
             account = grant['open_id']
             pick = secrets.token_urlsafe(32)
             key = activation.digest(pick)
@@ -231,6 +254,40 @@ def register(router, current_user, origin, require_manager, session, store, prot
                          (protect(rotated, label), *params))
             return rotated
 
+    @router.delete(RESOURCE + '/accounts/{account}')
+    def disconnect(workspace: UUID, account: str, request: Request, user=Depends(current_user)):
+        origin(request)
+        require_manager(workspace, user)
+        params = (str(workspace), SOURCE, account)
+        label = json.dumps(list(params), separators=(',', ':'))
+        with store() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute(
+                'SELECT credential FROM connections WHERE workspace=? AND source=? AND property_id=?',
+                params,
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, 'TikTok account not connected')
+            grant = reveal(row[0], label)
+            if grant['refresh_expires_at'] > int(time()):
+                try:
+                    with client() as provider:
+                        response = provider.post(API + '/v2/oauth/revoke/', data={
+                            **config(), 'token': grant['access_token'],
+                        })
+                        response.raise_for_status()
+                        if response.content:
+                            payload(response)
+                except (httpx.HTTPError, ValueError):
+                    raise HTTPException(502, 'TikTok could not revoke access. Retry or remove access in TikTok.') from None
+            conn.execute('DELETE FROM connections WHERE workspace=? AND source=? AND property_id=?', params)
+            # Discard any already-authorized selection that could restore the revoked grant.
+            for key, value in conn.execute("SELECT id,payload FROM pending WHERE phase='select'").fetchall():
+                pending = reveal(value, key)
+                if pending['workspace'] == str(workspace) and pending['source'] == SOURCE:
+                    conn.execute('DELETE FROM pending WHERE id=?', (key,))
+        return {'disconnected': True}
+
     @router.get(RESOURCE + '/report')
     def report(workspace: UUID, account: str, user=Depends(current_user)):
         require_manager(workspace, user)
@@ -238,8 +295,13 @@ def register(router, current_user, origin, require_manager, session, store, prot
             raise HTTPException(404, 'TikTok account not connected')
         try:
             with client() as provider:
-                metrics = video_metrics(provider, credential(workspace, account, provider))
-            return {'metrics': metrics}
+                grant = credential(workspace, account, provider)
+                data = video_report(provider, grant)
+                account_profile = profile(provider, grant)
+            return {
+                **data, 'profile': account_profile,
+                'profile_stats_scope_granted': STATS_SCOPE in grant.get('scopes', ()),
+            }
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             raise HTTPException(502, 'TikTok data is unavailable. Reconnect if access expired.') from None
 

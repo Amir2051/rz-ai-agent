@@ -58,6 +58,9 @@ class TikTokConnectorTest(unittest.TestCase):
                 })
             if request.url.path == '/v2/user/info/':
                 return httpx.Response(200, json={'data': {'user': {'open_id': 'fake-account', 'display_name': 'Test channel'}}})
+            if request.url.path == '/v2/oauth/revoke/':
+                assert parse_qs(request.content.decode())['token'] == ['access-after-rotation']
+                return httpx.Response(200)
             assert request.headers['Authorization'] == 'Bearer access-after-rotation'
             return httpx.Response(200, json={'data': {'videos': [
                 {'id': 'one', 'view_count': 5, 'share_count': 2},
@@ -102,5 +105,12 @@ class TikTokConnectorTest(unittest.TestCase):
                     self.assertEqual(browser.get(address+'/report?account=not-saved').status_code, 404)
                     for _ in range(2):
                         result = browser.get(address+'/report?account=fake-account')
-                        self.assertEqual(result.json(), {'metrics': {'videos_sampled':2, 'view_count':15}})
+                        self.assertEqual(result.json()['metrics'], {'videos_sampled':2, 'view_count':15})
+                        self.assertEqual(result.json()['profile']['display_name'], 'Test channel')
+                        self.assertFalse(result.json()['profile_stats_scope_granted'])
+                        self.assertEqual(result.json()['videos'][0], {'id':'one', 'view_count':5, 'share_count':2})
                     self.assertEqual(refreshes, ['fixture-original'])
+                    disconnect = address + '/accounts/fake-account'
+                    self.assertEqual(browser.delete(disconnect).status_code, 403)
+                    self.assertEqual(browser.delete(disconnect, headers={'Origin':origin}).json(), {'disconnected':True})
+                    self.assertEqual(browser.get(address+'/report?account=fake-account').status_code, 404)
