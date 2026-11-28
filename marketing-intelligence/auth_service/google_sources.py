@@ -88,7 +88,7 @@ def _google_config():
 def _authorize(client_id, scope, state, verifier):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     return 'https://accounts.google.com/o/oauth2/v2/auth?' + urlencode({
-        'client_id': client_id, 'redirect_uri': google_login.CALLBACK,
+        'client_id': client_id, 'redirect_uri': google_login.callback(),
         'response_type': 'code', 'scope': scope, 'state': state, 'code_challenge': challenge,
         'code_challenge_method': 'S256', 'access_type': 'offline', 'prompt': 'select_account consent',
     })
@@ -251,7 +251,7 @@ def exchange(source, code, verifier, config):
     with httpx.Client(timeout=12, follow_redirects=False, trust_env=False) as client:
         response = client.post(TOKEN_URL, data={
             'code': code, 'code_verifier': verifier, 'client_id': config['client_id'],
-            'client_secret': config['client_secret'], 'redirect_uri': google_login.CALLBACK,
+            'client_secret': config['client_secret'], 'redirect_uri': google_login.callback(),
             'grant_type': 'authorization_code',
         })
         response.raise_for_status()
