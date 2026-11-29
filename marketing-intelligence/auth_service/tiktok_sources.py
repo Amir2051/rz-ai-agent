@@ -1,6 +1,7 @@
 """Workspace-scoped TikTok consent and read-only Display API reporting."""
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,7 @@ PROFILE_METRICS = ('follower_count', 'following_count', 'likes_count', 'video_co
 API = 'https://open.tiktokapis.com'
 METRICS = ('view_count', 'like_count', 'comment_count', 'share_count')
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,200}')
+logger = logging.getLogger('uvicorn.error')
 
 
 def callback():
@@ -178,6 +180,7 @@ def register(router, current_user, origin, require_manager, session, store, prot
                          (key, PHASE, sid, now+EXPIRY, protect(str(workspace), key)))
         response = JSONResponse({'url': url}, headers={'Cache-Control': 'no-store'})
         response.set_cookie(COOKIE, state, max_age=EXPIRY, path='/', secure=True, httponly=True, samesite='lax')
+        logger.info('TikTok OAuth started')
         return response
 
     @router.get(CALLBACK_PATH)
@@ -189,25 +192,38 @@ def register(router, current_user, origin, require_manager, session, store, prot
 
         state, cookie = request.query_params.get('state', ''), request.cookies.get(COOKIE, '')
         if len(state) != 43 or not hmac.compare_digest(state.encode(), cookie.encode()):
+            logger.info(
+                'TikTok OAuth callback did not match browser state (state_shape=%s, cookie_present=%s)',
+                len(state) == 43, bool(cookie),
+            )
             return back('/?tiktok=expired#connected')
+        step = 'session'
         try:
             user, sid, key = current_user(request), session(request), activation.digest(state)
+            step = 'pending_request'
             with store() as conn:
                 row = conn.execute("""DELETE FROM pending WHERE id=? AND phase=? AND session_digest=?
                     AND expires_at>? RETURNING payload""", (key, PHASE, sid, int(time()))).fetchone()
             if not row:
+                logger.info('TikTok OAuth callback found no unexpired request for this session')
                 return back('/?tiktok=expired#connected')
+            step = 'workspace'
             workspace = reveal(row[0], key)
             require_manager(UUID(workspace), user)
             if request.query_params.get('error'):
+                logger.info('TikTok OAuth provider declined the request')
                 return back('/?tiktok=denied#connected')
             code = request.query_params.get('code', '')
             if not 1 <= len(code) <= 4096:
+                logger.info('TikTok OAuth callback did not contain an authorization code')
                 return back('/?tiktok=failed#connected')
+            step = 'token_exchange'
             with client() as provider:
                 grant = token_grant(provider, config(), grant_type='authorization_code',
                                     code=code, redirect_uri=callback())
+                step = 'profile'
                 name = profile(provider, grant)['display_name']
+            step = 'account_selection'
             account = grant['open_id']
             pick = secrets.token_urlsafe(32)
             key = activation.digest(pick)
@@ -216,8 +232,10 @@ def register(router, current_user, origin, require_manager, session, store, prot
             with store() as conn:
                 conn.execute('INSERT INTO pending VALUES (?,?,?,?,?)',
                              (key, 'select', sid, int(time())+EXPIRY, protect(record, key)))
+            logger.info('TikTok OAuth account selection prepared')
             return back('/#connected/' + pick)
         except (HTTPException, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            logger.info('TikTok OAuth failed during %s', step)
             return back('/?tiktok=failed#connected')
 
     def credential(workspace, account, provider):
