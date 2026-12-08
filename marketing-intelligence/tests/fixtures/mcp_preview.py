@@ -1,7 +1,7 @@
 """Local stdio MCP, synthetic only. No upstream credentials or network calls."""
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from gateway.policy import Scope, execute
+from tests.fixtures.policy import Scope, execute
 server=FastMCP('SafeNestT Marketing Preview')
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def marketing_readiness() -> dict:

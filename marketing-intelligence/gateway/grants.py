@@ -5,8 +5,6 @@ revoked from the verifier role; a definer function handles legacy grants.
 """
 import hashlib
 
-from marketing.storage import bind
-
 
 def verify_oauth_token(conn, token):
     if not isinstance(token, str) or not 32 <= len(token) <= 512:
@@ -19,6 +17,12 @@ def verify_oauth_token(conn, token):
         (hashlib.sha256(token.encode()).hexdigest(),),
     ).fetchone()
     if not row:
+        return None
+    conn.execute('SET LOCAL ROLE marketing_auth')
+    enabled = conn.execute(
+        'SELECT id FROM auth_users WHERE id=%s AND disabled_at IS NULL', (row[1],),
+    ).fetchone()
+    if not enabled:
         return None
     conn.execute('SET LOCAL ROLE marketing_reader')
     conn.execute("SELECT set_config('app.user_id',%s,true)", (row[1],))

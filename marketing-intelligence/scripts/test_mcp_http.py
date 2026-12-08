@@ -1,6 +1,6 @@
 import hashlib,secrets
 from starlette.testclient import TestClient
-from gateway.mcp_service import build_server
+from tests.fixtures.mcp_service import build_server
 secret=secrets.token_urlsafe(32)
 s=build_server(hashlib.sha256(secret.encode()).hexdigest(),'fixture-workspace')
 app=s.http_app(path='/mcp',stateless_http=True,json_response=True)

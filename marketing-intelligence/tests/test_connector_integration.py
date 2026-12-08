@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from marketing.connectors import Account,normalize,catalog
+from tests.fixtures.connectors import Account,normalize,catalog
 from hub.connectors.meta_ads import parse_meta_insights
 class ConnectorTests(unittest.TestCase):
  def setUp(self):

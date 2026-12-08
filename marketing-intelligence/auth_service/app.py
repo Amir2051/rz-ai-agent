@@ -100,6 +100,8 @@ def current_user(request: Request):
 
 @app.middleware('http')
 async def security(request, call_next):
+    if request.url.path == '/mcp/':
+        request.scope['path'] = '/mcp'
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -107,9 +109,18 @@ async def security(request, call_next):
     response.headers['Referrer-Policy'] = 'no-referrer'
     if response.status_code == 401 and request.url.path.startswith('/mcp'):
         response.headers['WWW-Authenticate'] = (
-            'Bearer resource_metadata="' + os.getenv('MI_APP_ORIGIN', '').rstrip('/') +
+            'Bearer resource_metadata="' + issuer_url() +
             '/.well-known/oauth-protected-resource/mcp", scope="marketing:read"')
     return response
+
+
+def _mfa_enabled():
+    return os.getenv('MI_MFA_ENABLED') != '0'
+
+
+def _require_mfa_enabled():
+    if not _mfa_enabled():
+        raise HTTPException(404, 'MFA is disabled')
 
 
 @app.get('/', response_class=HTMLResponse)
@@ -118,10 +129,20 @@ def home(request: Request):
         user = current_user(request)
     except HTTPException as e:
         if e.status_code == 401:
-            return (ROOT / 'control-center/login.html').read_text().replace('data-google-enabled="0"', 'data-google-enabled="1"' if _google_available() else 'data-google-enabled="0"')
+            page = (ROOT / 'control-center/login.html').read_text()
+            if _google_available():
+                page = page.replace('data-google-enabled="0"', 'data-google-enabled="1"')
+            if not _mfa_enabled():
+                page = page.replace('data-mfa-enabled="1"', 'data-mfa-enabled="0"')
+            return page
         raise
+    pending_mcp = request.cookies.get(LOGIN_RETURN_COOKIE, '')
+    if pending_mcp and len(pending_mcp) <= 2800 and not any(ch in pending_mcp for ch in ('#', '\r', '\n')):
+        response = RedirectResponse(AUTH_PATH + '?' + pending_mcp, status_code=303)
+        response.delete_cookie(LOGIN_RETURN_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
+        return response
     dashboard = (ROOT / 'control-center/index.html').read_text()
-    if user['email'].lower() == activation.OWNER and _google_available():
+    if _mfa_enabled() and user['email'].lower() == activation.OWNER and _google_available():
         with db('marketing_registration') as conn:
             linked = conn.execute(
                 "SELECT 1 FROM auth_external_identities WHERE provider='google' AND user_id=%s",
@@ -179,12 +200,15 @@ def login(payload: Credentials, request: Request, response: Response):
             valid = False
         if not row or not valid:
             raise HTTPException(401, 'Invalid credentials')
-        if activation.confirmation_required(conn, row[0], row[1]):
-            owner_enrollment = (row[1].lower() == activation.OWNER
-                                and not activation.has_confirmed_mfa(conn, row[0]))
-            token = activation.create_challenge(conn, row[0], owner_enrollment=owner_enrollment)
-            _challenge(response, token)
-            return {'mfa_required': True, 'owner_enrollment': owner_enrollment}
+        if _mfa_enabled() and activation.has_confirmed_mfa(conn, row[0]):
+            _challenge(response, activation.create_challenge(conn, row[0]))
+            return {'mfa_required': True, 'owner_enrollment': False}
+        if (_mfa_enabled() and email == activation.OWNER
+                and os.getenv('MI_APP_ORIGIN') == 'https://marketing-stage.safenestt.com'
+                and os.getenv('MI_STAGING_OWNER_ENROLLMENT') == '1'):
+            _challenge(response, activation.create_challenge(conn, row[0], owner_enrollment=True))
+            return {'mfa_required': True, 'owner_enrollment': True}
+        _clear_cookie(response, CHALLENGE)
         return _issue_session(conn, row[0], response)
 
 
@@ -221,6 +245,7 @@ def _mfa_attempt_allowed(conn, user_id):
 
 @app.post('/v1/auth/mfa/enroll')
 def mfa_enroll(request: Request, response: Response):
+    _require_mfa_enabled()
     origin(request)
     with db() as conn:
         record = _challenge_account(conn, request)
@@ -234,6 +259,7 @@ def mfa_enroll(request: Request, response: Response):
 
 
 def _finish_mfa(request, response, code, *, enrollment):
+    _require_mfa_enabled()
     origin(request)
     with db() as conn:
         record = _challenge_account(conn, request)
@@ -345,6 +371,8 @@ def google_link_start(payload: OwnerLinkProof, request: Request, response: Respo
     origin(request)
     if user['email'].lower() != activation.OWNER:
         raise HTTPException(403, 'Owner account required')
+    if not _mfa_enabled():
+        raise HTTPException(403, 'Owner Google linking is unavailable while MFA is disabled')
     prepared = google_login.prepare(_google_config()['client_id'])
     throttle(activation.OWNER)
     with db() as conn:
@@ -394,8 +422,17 @@ def _complete_owner_link(session_hash, subject, email):
     return redirect
 
 
+from auth_service import google_sources
+
+_live_tools = {}
+_google_sources_router, _finish_google_source = google_sources.routes(db, current_user, origin, COOKIE, _live_tools)
+app.include_router(_google_sources_router)
+
+
 @app.get('/oauth/google/callback')
 def google_callback(request: Request):
+    if request.query_params.get('state', '').startswith(google_sources.STATE_PREFIX):
+        return _finish_google_source(request)
     if os.getenv('MI_LOGIN_ENABLED') != '1' or os.getenv('MI_REGISTRATION_ENABLED') != '1':
         raise HTTPException(503, 'Google sign-in not activated')
     q = request.query_params
@@ -411,6 +448,8 @@ def google_callback(request: Request):
     if not attempt:
         raise HTTPException(400, 'Invalid authorization state')
     if attempt.owner_session_hash is not None:
+        if not _mfa_enabled():
+            raise HTTPException(403, 'Owner Google linking is unavailable while MFA is disabled')
         session = request.cookies.get(COOKIE, '')
         if not session or not hmac.compare_digest(digest(session), attempt.owner_session_hash):
             raise HTTPException(401, 'Sign in required')
@@ -427,7 +466,7 @@ def google_callback(request: Request):
         raise HTTPException(400, 'Identity not eligible') from None
     with db() as conn:
         redirect = RedirectResponse('/', status_code=303)
-        if activation.confirmation_required(conn, user_id, email):
+        if _mfa_enabled() and activation.has_confirmed_mfa(conn, user_id):
             redirect = RedirectResponse('/?mfa=verify', status_code=303)
             previous_session = request.cookies.get(COOKIE, '')
             if previous_session:
@@ -499,8 +538,10 @@ def activity(workspace: UUID, user=Depends(current_user)):
         return history(conn, user['id'], str(workspace))
 
 
-from gateway.oauth_server import install as install_oauth
+from gateway.oauth_server import AUTH_PATH, LOGIN_RETURN_COOKIE, install as install_oauth, issuer_url
 install_oauth(app, db)
 
 from gateway.runtime import build as build_mcp
-app.mount('/mcp', build_mcp(db).http_app(path='/'))
+_mcp_http = build_mcp(db, _live_tools).http_app(path='/mcp', stateless_http=True, json_response=True)
+app.router.lifespan_context = _mcp_http.lifespan
+app.mount('/', _mcp_http, name='marketing-mcp')
