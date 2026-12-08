@@ -7,7 +7,7 @@ const fs=require('node:fs');
     const page=await browser.newPage({viewport:{width:1280,height:900}});
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));
     page.on('dialog',dialog=>dialog.accept());
-    let connected=false, savedKey='', paidExecution=false;
+    let connected=false, savedKey='';
     const project='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     await page.route('https://fixture.invalid/**',async route=>{
       const req=route.request(), url=new URL(req.url()), path=url.pathname;
@@ -29,11 +29,6 @@ const fs=require('node:fs');
       if(path==='/v1/workspaces/fixture/open-seo/projects') return route.fulfill({json:{projects:[{id:project,name:'SafeNestT',domain:'safenestt.com',location:'United States',language:'en'}]}});
       if(path.endsWith('/search-performance')) return route.fulfill({json:{project_id:project,data:{totals:{clicks:12,impressions:300}}}});
       if(path.endsWith('/saved-keywords')) return route.fulfill({json:{project_id:project,data:{keywords:[{keyword:'digital investigations',volume:90}]}}});
-      if(path.endsWith('/keyword-ideas/estimate') && req.method()==='POST') {
-        const body=req.postDataJSON(); assert.equal(body.keyword,'digital investigations');
-        return route.fulfill({json:{project_id:project,keyword:body.keyword,estimate:{min:0.02,max:0.04},dry_run:true,credits_spent:false}});
-      }
-      if(path.endsWith('/lookups/keyword_ideas')) paidExecution=true;
       return route.fulfill({status:404,json:{detail:'Not found'}});
     });
     await page.goto('https://fixture.invalid/');
@@ -49,13 +44,10 @@ const fs=require('node:fs');
     await page.getByText('"clicks": 12').waitFor();
     await page.getByRole('button',{name:'Read saved keywords'}).click();
     await page.getByText('digital investigations · volume 90').waitFor();
-    await page.getByLabel('Keyword to estimate').fill('digital investigations');
-    await page.getByRole('button',{name:'Preview research cost'}).click();
-    await page.getByText('No credits spent. This is a preview only; no keyword research has been run.').waitFor();
-    assert.equal(paidExecution,false);
+    await page.getByText('Paid keyword research is not enabled in this connector. Review the price in OpenSEO before running any paid research.').waitFor();
     await page.getByRole('button',{name:'Disconnect OpenSEO'}).click();
     await page.getByLabel('OpenSEO API key').waitFor();
     assert.equal(connected,false); assert.equal(savedKey,''); assert.deepEqual(errors,[]);
-    console.log('PASS: OpenSEO connect, secret-field clearing, read-only project reports, dry-run estimate, disconnect, no page errors');
+    console.log('PASS: OpenSEO connect, secret-field clearing, read-only project reports, paid research disabled, disconnect, no page errors');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1});
