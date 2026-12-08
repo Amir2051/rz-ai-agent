@@ -30,6 +30,12 @@ python -m uvicorn auth_service.app:app --host 127.0.0.1 --port 8080 --no-access-
 
 Configure the proxy to omit OAuth callback query strings from access logs. TikTok Login Kit redirects to `/oauth/tiktok/callback` on the configured host. Use the sandbox client and a sandbox test user for the first real connection.
 
+## OpenSEO connection (read-only)
+
+MIA can connect an OpenSEO API key per workspace from **Connected accounts → OpenSEO**. The key is verified against `GET /api/me`, encrypted in the existing private source store with the workspace-bound token encryption key, and never returned to the browser. Only workspace owners and administrators can connect or disconnect it. The default API base is `https://api.openseo.gg/api`; self-hosted installs may set `MI_OPENSEO_API_BASE_URL` to their own HTTPS `/api` endpoint (plain HTTP is allowed only for localhost development).
+
+The first integration exposes project listing, saved-keyword reads, and Search Console performance reads. Keyword research is **estimate-only**: MIA forces `dryRun=1` and does not expose a paid execution route. A separate explicit approval and spend-ceiling workflow is required before paid research can be run. The API key is stored per workspace, and every project ID is checked against the connected OpenSEO account before data is returned.
+
 ## MCP authentication and tools
 
 The production endpoint after deployment is [https://marketing.safenestt.com/mcp](https://marketing.safenestt.com/mcp). Use the staging HTTPS origin to verify before publishing. The endpoint uses Streamable HTTP, OAuth 2.1 discovery, dynamic client registration, PKCE S256, and the `marketing:read` scope. Sign in to SafeNestT Marketing, select a workspace you manage, and click **Authorize read access**. Each grant is bound to a user, workspace, client, and resource URL. The server records tool outcomes and limits each workspace to 500 tool calls per UTC day and each client in a workspace to 200.
@@ -40,6 +46,9 @@ The production endpoint after deployment is [https://marketing.safenestt.com/mcp
 | `get_account_overview` | “Summarize the connected SafeNestT TikTok account and identify the measurement basis.” |
 | `get_metrics` | “Show my connected Google Analytics sessions and views for the last 28 completed days.” |
 | `get_top_posts` | “Rank my TikTok posts published in the last seven completed UTC days by lifetime views.” |
+| `list_openseo_projects` | “List the SEO projects connected to this MIA workspace.” |
+| `get_openseo_search_performance` | “Show Search Console performance for this OpenSEO project.” |
+| `get_openseo_saved_keywords` | “Show the saved SEO keywords for this OpenSEO project.” |
 
 Call the accounts tool first to discover platform IDs and account IDs. Only TikTok currently provides individual post data. The connector has no publishing or scheduling tools.
 

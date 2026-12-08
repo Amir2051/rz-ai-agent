@@ -111,6 +111,7 @@ select,input,textarea{background:#fffdf6;color:var(--text);border-color:#c9cbbd}
 .connections-workspaces button[aria-pressed=true],.connection-secondary:hover{background:#e5ede1;border-color:#709177}
 .connections-message{background:#e8efe3;border:1px solid #d6ddcc;color:#234a36;border-radius:8px;padding:9px 12px}
 .connections-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;align-items:stretch}
+.openseo-panel{margin-top:14px;padding:18px}.openseo-project{border-top:1px solid var(--stroke);padding:12px 0}.openseo-project-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.openseo-output{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;padding:10px;background:var(--surface-2);border-radius:8px;margin-top:8px}.openseo-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.openseo-form input{min-width:min(280px,100%);flex:1;padding:10px;border:1px solid var(--stroke);border-radius:8px;background:var(--surface);color:var(--text)}
 .connection-card{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0;padding:16px 18px}
 .connection-card-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .connection-mark{display:grid;place-items:center;min-width:36px;height:36px;border-radius:10px;padding:0 5px;background:#e5ede1;color:#234a36;font-size:12px;font-weight:800}
@@ -678,7 +679,10 @@ async function openConnections() {
   choices.hidden = true;
   const cards = el('div');
   cards.className = 'connections-grid';
-  container.replaceChildren(heading,context,status,choices,cards);
+  const seoPanel = el('section');
+  seoPanel.className = 'card openseo-panel';
+  seoPanel.setAttribute('aria-label','OpenSEO SEO intelligence');
+  container.replaceChildren(heading,context,status,choices,cards,seoPanel);
   let workspace = '';
   let revision = 0;
   let selecting = false;
@@ -900,6 +904,144 @@ async function openConnections() {
     }).catch(()=>showTikTok(unavailable));
     await Promise.all([google,hubspot,facebook,tiktok]);
     if (current()) cards.removeAttribute('aria-busy');
+    await refreshOpenSEO();
+
+    async function refreshOpenSEO() {
+      if (!current()) return;
+      const heading = el('h2','OpenSEO · SEO intelligence');
+      const description = el('p','Connect your OpenSEO account to bring keyword research, Search Console performance and saved SEO work into this workspace. Paid research is estimate-only here; MIA will not spend credits.');
+      const statusLine = el('p','Checking connection…');
+      statusLine.setAttribute('role','status');
+      seoPanel.replaceChildren(heading,description,statusLine);
+      try {
+        const status = await requestJSON(base+'/open-seo');
+        if (!current()) return;
+        if (!status.connected) {
+          statusLine.textContent = 'Not connected. Only workspace owners and administrators can connect an account.';
+          const form = el('form');
+          form.className = 'openseo-form';
+          const key = el('input');
+          key.type = 'password';
+          key.name = 'api_key';
+          key.autocomplete = 'off';
+          key.placeholder = 'OpenSEO API key (oseo_…)';
+          key.setAttribute('aria-label','OpenSEO API key');
+          key.required = true;
+          const connect = action('Connect OpenSEO',async () => {});
+          connect.type = 'submit';
+          form.append(key,connect);
+          form.onsubmit = async event => {
+            event.preventDefault();
+            if (!key.value) return;
+            connect.disabled = true;
+            statusLine.textContent = 'Verifying and securely saving the connection…';
+            try {
+              await requestJSON(base+'/open-seo/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:key.value})});
+              key.value = '';
+              await refreshOpenSEO();
+            } catch(error) {
+              key.value = '';
+              statusLine.textContent = error.message;
+              connect.disabled = false;
+            }
+          };
+          const note = el('small','Create an API key in OpenSEO Settings → API keys. The key is encrypted on the server and is never displayed again.');
+          const link = el('a','Open OpenSEO');
+          link.href = 'https://openseo.gg/';
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          seoPanel.append(form,note,link);
+          return;
+        }
+        statusLine.textContent = 'Connected to '+(status.account || 'OpenSEO')+'.';
+        const controls = el('div');
+        controls.className = 'connection-card-actions';
+        const disconnect = action('Disconnect OpenSEO',async () => {
+          if (!window.confirm('Disconnect OpenSEO from this workspace?')) return;
+          disconnect.disabled = true;
+          try {
+            await requestJSON(base+'/open-seo/connect',{method:'DELETE'});
+            await refreshOpenSEO();
+          } catch(error) { statusLine.textContent = error.message; disconnect.disabled = false; }
+        });
+        controls.append(disconnect);
+        const projectsRoot = el('div');
+        projectsRoot.textContent = 'Loading OpenSEO projects…';
+        seoPanel.append(controls,projectsRoot);
+        const result = await requestJSON(base+'/open-seo/projects');
+        if (!current()) return;
+        projectsRoot.replaceChildren();
+        if (!result.projects.length) {
+          projectsRoot.textContent = 'No projects found. Create a project in OpenSEO, then refresh this connection.';
+          const refresh = action('Refresh projects',refreshOpenSEO);
+          controls.append(refresh);
+          return;
+        }
+        const refresh = action('Refresh projects',refreshOpenSEO);
+        controls.append(refresh);
+        for (const project of result.projects) {
+          const section = el('article');
+          section.className = 'openseo-project';
+          section.append(el('strong',project.name),el('p',[project.domain,project.location,project.language].filter(Boolean).join(' · ')));
+          const tools = el('div');
+          tools.className = 'openseo-project-tools';
+          const output = el('pre');
+          output.className = 'openseo-output';
+          output.hidden = true;
+          const performance = action('Read Search Console performance',async () => {
+            performance.disabled = true;
+            output.hidden = false;
+            output.textContent = 'Loading read-only Search Console data…';
+            try {
+              const data = await requestJSON(base+'/open-seo/projects/'+encodeURIComponent(project.id)+'/search-performance');
+              output.textContent = JSON.stringify(data.data?.totals || data.data,null,2);
+            } catch(error) { output.textContent = error.message; }
+            finally { performance.disabled = false; }
+          });
+          const keywords = action('Read saved keywords',async () => {
+            keywords.disabled = true;
+            output.hidden = false;
+            output.textContent = 'Loading saved keywords…';
+            try {
+              const data = await requestJSON(base+'/open-seo/projects/'+encodeURIComponent(project.id)+'/saved-keywords');
+              const rows = data.data?.keywords || [];
+              output.textContent = rows.length ? rows.map(row=>row.keyword+' · volume '+(row.volume ?? 'not available')).join('\n') : 'No saved keywords in this project.';
+            } catch(error) { output.textContent = error.message; }
+            finally { keywords.disabled = false; }
+          });
+          tools.append(performance,keywords);
+          const estimateForm = el('form');
+          estimateForm.className = 'openseo-form';
+          const seed = el('input');
+          seed.type = 'text';
+          seed.maxLength = 100;
+          seed.minLength = 2;
+          seed.placeholder = 'Enter a keyword to price';
+          seed.setAttribute('aria-label','Keyword to estimate');
+          seed.required = true;
+          const estimate = action('Preview research cost',async () => {});
+          estimate.type = 'submit';
+          estimateForm.append(seed,estimate);
+          estimateForm.onsubmit = async event => {
+            event.preventDefault();
+            if (!seed.value.trim()) return;
+            estimate.disabled = true;
+            output.hidden = false;
+            output.textContent = 'Calculating a free cost estimate…';
+            try {
+              const data = await requestJSON(base+'/open-seo/projects/'+encodeURIComponent(project.id)+'/keyword-ideas/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyword:seed.value.trim(),limit:150})});
+              const range = data.estimate || {};
+              output.textContent = 'Estimated cost: $'+(range.min ?? 'unknown')+' – $'+(range.max ?? 'unknown')+'\nNo credits spent. This is a preview only; no keyword research has been run.';
+            } catch(error) { output.textContent = error.message; }
+            finally { estimate.disabled = false; }
+          };
+          section.append(tools,estimateForm,output);
+          projectsRoot.append(section);
+        }
+      } catch(error) {
+        if (current()) statusLine.textContent = error.message;
+      }
+    }
   }
 
   function drawWorkspace(workspaces) {

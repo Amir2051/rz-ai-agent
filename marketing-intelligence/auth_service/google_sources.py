@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, Field
 from uuid import UUID
 
-from auth_service import activation, channel_director, facebook_sources, google_login, hubspot_sources, tiktok_sources
+from auth_service import activation, channel_director, facebook_sources, google_login, hubspot_sources, openseo_sources, tiktok_sources
 
 STATE_PREFIX = 'mi-source-'
 STATE_COOKIE = '__Host-mi_google_source'
@@ -451,6 +451,9 @@ def routes(db, current_user, origin, session_cookie, live_tools=None):
 
     tiktok_status, tiktok_report = tiktok_sources.register(
         router, current_user, origin, require_manager, session, store, protect, reveal)
+
+    openseo_sources.register(
+        router, current_user, origin, require_manager, store, protect, reveal, live_tools)
 
     def channel_connections(workspace, user):
         records = connected(workspace, user)

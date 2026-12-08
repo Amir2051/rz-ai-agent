@@ -22,6 +22,8 @@ from anyio import to_thread
 Account = Annotated[str, Field(min_length=1, max_length=2048)]
 DateRange = Annotated[int, Field(ge=1, le=90, description='Number of completed days ending yesterday')]
 ResultLimit = Annotated[int, Field(ge=1, le=20)]
+ProjectID = Annotated[str, Field(min_length=36, max_length=36)]
+KeywordLimit = Annotated[int, Field(ge=1, le=100)]
 
 
 def build(db, live_tools):
@@ -124,6 +126,22 @@ def build(db, live_tools):
     def get_metrics(platform: Platform, account_id: Account, date_range: DateRange = 28) -> dict:
         """Read live metrics for a saved account. Snapshot and lifetime metrics explicitly state their basis."""
         return execute('get_metrics', lambda c, u, w: read_metrics(u, w, platform, account_id, date_range))
+
+    @s.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_openseo_projects() -> dict:
+        """List SEO projects available to the OpenSEO connection in this workspace."""
+        return execute('list_openseo_projects', lambda c, u, w: live_tools['openseo_projects'](w, u))
+
+    @s.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def get_openseo_search_performance(project_id: ProjectID,
+                                       date_range: Literal['last_7_days', 'last_28_days', 'last_3_months'] = 'last_28_days') -> dict:
+        """Read Search Console performance for a project already owned by the workspace's OpenSEO account."""
+        return execute('get_openseo_search_performance', lambda c, u, w: live_tools['openseo_search_performance'](w, u, project_id, date_range))
+
+    @s.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def get_openseo_saved_keywords(project_id: ProjectID, limit: KeywordLimit = 50) -> dict:
+        """Read saved SEO keywords for a project; this does not run or purchase keyword research."""
+        return execute('get_openseo_saved_keywords', lambda c, u, w: live_tools['openseo_saved_keywords'](w, u, project_id, limit))
 
     @s.tool(annotations=ToolAnnotations(readOnlyHint=True))
     def get_top_posts(platform: Literal['tiktok'], account_id: Account, date_range: DateRange = 28,

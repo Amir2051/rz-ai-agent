@@ -18,6 +18,7 @@ class RuntimeFixture:
         self.token = seed_token
         self.audit = []
         self.metric_reads = []
+        self.openseo_reads = []
         self.usage = (0, 0)
 
     @contextmanager
@@ -58,10 +59,30 @@ class RuntimeFixture:
             {'id':'second', 'create_time':yesterday, 'view_count':20},
         ]}
 
+    def openseo_projects(self, workspace, user):
+        assert str(workspace) == WORKSPACE and user == USER
+        self.openseo_reads.append(('projects',))
+        return {'projects':[{'id':'33333333-3333-4333-8333-333333333333','name':'SafeNestT','domain':'safenestt.com'}]}
+
+    def openseo_search_performance(self, workspace, user, project_id, date_range):
+        assert str(workspace) == WORKSPACE and user == USER
+        self.openseo_reads.append(('performance', project_id, date_range))
+        return {'project_id':project_id,'data':{'totals':{'clicks':12,'impressions':300}}}
+
+    def openseo_saved_keywords(self, workspace, user, project_id, limit):
+        assert str(workspace) == WORKSPACE and user == USER
+        self.openseo_reads.append(('keywords', project_id, limit))
+        return {'project_id':project_id,'data':{'keywords':[{'keyword':'digital investigations'}]}}
+
     @contextmanager
     def patched(self):
         with patch.object(runtime, 'resolve', self.resolve), patch.object(runtime, 'append', self.append):
-            yield runtime.build(self.db, {'accounts':self.accounts, 'metrics':self.metrics}).http_app(
+            yield runtime.build(self.db, {
+                'accounts':self.accounts, 'metrics':self.metrics,
+                'openseo_projects':self.openseo_projects,
+                'openseo_search_performance':self.openseo_search_performance,
+                'openseo_saved_keywords':self.openseo_saved_keywords,
+            }).http_app(
                 path='/mcp', stateless_http=True, json_response=True,
             )
 
@@ -85,11 +106,23 @@ def test_streamable_http_mcp_bound_to_grant_and_audited():
         assert rpc('tools/list', bearer=None).status_code == 401
         assert rpc('tools/list', bearer='wrong-audience').status_code == 401
         tools = rpc('tools/list').json()['result']['tools']
-        assert {'list_connected_accounts', 'get_account_overview', 'get_metrics', 'get_top_posts'} <= {
+        assert {'list_connected_accounts', 'get_account_overview', 'get_metrics', 'get_top_posts',
+                'list_openseo_projects', 'get_openseo_search_performance', 'get_openseo_saved_keywords'} <= {
             tool['name'] for tool in tools}
         assert all(tool['annotations']['readOnlyHint'] for tool in tools)
         result = call('list_connected_accounts', platform='facebook')
         assert result['structuredContent']['accounts'] == []
+        result = call('list_openseo_projects')
+        assert result['structuredContent']['projects'][0]['domain'] == 'safenestt.com'
+        result = call('get_openseo_search_performance', project_id='33333333-3333-4333-8333-333333333333')
+        assert result['structuredContent']['data']['totals']['clicks'] == 12
+        result = call('get_openseo_saved_keywords', project_id='33333333-3333-4333-8333-333333333333', limit=20)
+        assert result['structuredContent']['data']['keywords'][0]['keyword'] == 'digital investigations'
+        assert fixture.audit[-3:] == [
+            ('list_openseo_projects', 'success'),
+            ('get_openseo_search_performance', 'success'),
+            ('get_openseo_saved_keywords', 'success'),
+        ]
         result = call('get_top_posts', platform='tiktok', account_id=ACCOUNT, date_range=7, limit=1)
         assert result['structuredContent']['posts'][0]['id'] == 'second'
         result = call('get_metrics', platform='tiktok', account_id=ACCOUNT, date_range=91)
