@@ -20,30 +20,37 @@ def make_client(monkeypatch, tmp_path):
     tmp_path.chmod(0o700)
     monkeypatch.setenv('MI_SOURCE_STORE', str(tmp_path / 'sources.sqlite3'))
     monkeypatch.setenv('MI_TOKEN_ENCRYPTION_KEY', base64.urlsafe_b64encode(b'x' * 32).decode())
-    monkeypatch.setenv('MI_OPENSEO_API_BASE_URL', 'https://api.openseo.gg/api')
+    monkeypatch.setenv('MI_OPENSEO_MCP_URL', 'https://app.openseo.so/mcp')
     owner_sessions = {'owner-session': 'owner', 'other-session': 'other'}
     calls = []
 
     def handler(request):
         calls.append(request)
         assert request.headers['authorization'] == 'Bearer ' + API_KEY
-        if request.method == 'GET' and request.url.path == '/api/me':
-            return httpx.Response(200, json={'ok': True, 'data': {'user': {'email': 'owner@example.com'}}})
-        if request.method == 'GET' and request.url.path == '/api/projects':
-            return httpx.Response(200, json={'ok': True, 'data': {'projects': [
-                {'id': PROJECT, 'name': 'SafeNestT', 'domain': 'safenestt.com',
-                 'locationName': 'United States', 'language': 'en'},
-            ]}})
-        if request.method == 'GET' and request.url.path == f'/api/projects/{PROJECT}/search-performance':
-            assert request.url.params['range'] == 'last_28_days'
-            return httpx.Response(200, json={'ok': True, 'data': {'totals': {'clicks': 12, 'impressions': 300}}})
-        if request.method == 'GET' and request.url.path == f'/api/projects/{PROJECT}/saved-keywords':
-            return httpx.Response(200, json={'ok': True, 'data': {'total': 1, 'keywords': [{'keyword': 'digital investigations'}]}})
-        if request.method == 'POST' and request.url.path == f'/api/projects/{PROJECT}/lookups/keyword_ideas':
-            assert parse_qs(request.url.query.decode()) == {'dryRun': ['1']}
-            assert request.read()
-            return httpx.Response(200, json={'ok': True, 'data': {'estimate': {'min': 0.02, 'max': 0.04}}})
-        return httpx.Response(404, json={'ok': False, 'error': {'code': 'not_found'}})
+        body = request.read()
+        import json
+        message = json.loads(body)
+        if message['method'] == 'initialize':
+            return httpx.Response(200, headers={'content-type':'application/json','MCP-Session-Id':'test-session'},
+                                  json={'jsonrpc':'2.0','id':message['id'],'result':{'protocolVersion':'2025-03-26','capabilities':{},'serverInfo':{'name':'OpenSEO','version':'test'}}})
+        if message['method'] == 'notifications/initialized':
+            return httpx.Response(202)
+        assert request.headers['mcp-session-id'] == 'test-session'
+        name = message['params']['name']
+        args = message['params']['arguments']
+        if name == 'whoami':
+            result = {'userEmail':'owner@example.com','mode':'hosted','scopes':['read']}
+        elif name == 'list_projects':
+            result = {'projects':[{'id':PROJECT,'name':'SafeNestT','domain':'safenestt.com','locationCode':2840,'languageCode':'en'}]}
+        elif name == 'get_search_console_performance':
+            assert args['dateRange'] == 'last_28_days'
+            result = {'ok':True,'rowCount':1,'rows':[{'keys':['digital investigations'],'clicks':12,'impressions':300,'ctr':0.04,'position':5.2}]}
+        elif name == 'list_saved_keywords':
+            result = {'totalCount':1,'rows':[{'id':'kw1','keyword':'digital investigations','searchVolume':100}]}
+        else:
+            return httpx.Response(200, headers={'content-type':'application/json'}, json={'jsonrpc':'2.0','id':message['id'],'error':{'code':-32601,'message':'unknown tool'}})
+        return httpx.Response(200, headers={'content-type':'application/json'},
+                              json={'jsonrpc':'2.0','id':message['id'],'result':{'content':[{'type':'text','text':json.dumps(result)}],'structuredContent':result,'isError':False}})
 
     @contextmanager
     def fake_client():
@@ -89,7 +96,7 @@ def test_connect_encrypts_key_and_exposes_only_connection_status(monkeypatch, tm
     assert client.get(path).json() == {'connected': True, 'account': 'owner@example.com'}
     raw = (tmp_path / 'sources.sqlite3').read_bytes()
     assert API_KEY.encode() not in raw
-    assert len(calls) == 1 and calls[0].url.path == '/api/me'
+    assert [__import__('json').loads(call.content).get('method') for call in calls if __import__('json').loads(call.content).get('method') == 'tools/call'] == ['tools/call', 'tools/call']
     assert API_KEY not in response.text
 
 
@@ -110,10 +117,10 @@ def test_projects_search_console_and_saved_keywords_are_read_only(monkeypatch, t
     assert projects.status_code == 200
     assert projects.json()['projects'][0]['domain'] == 'safenestt.com'
     performance = client.get(base + f'/projects/{PROJECT}/search-performance')
-    assert performance.json()['data']['totals']['clicks'] == 12
+    assert performance.json()['data']['keywords'][0]['clicks'] == 12
     keywords = client.get(base + f'/projects/{PROJECT}/saved-keywords')
     assert keywords.json()['data']['keywords'][0]['keyword'] == 'digital investigations'
-    assert all(call.method == 'GET' for call in calls)
+    assert all(call.url == 'https://app.openseo.so/mcp' for call in calls)
 
 
 def test_keyword_ideas_endpoint_only_requests_a_free_estimate(monkeypatch, tmp_path):
@@ -122,12 +129,8 @@ def test_keyword_ideas_endpoint_only_requests_a_free_estimate(monkeypatch, tmp_p
     assert client.post(base + '/connect', headers={'origin': ORIGIN}, json={'api_key': API_KEY}).status_code == 200
     response = client.post(base + f'/projects/{PROJECT}/keyword-ideas/estimate',
                            headers={'origin': ORIGIN}, json={'keyword': 'digital investigations'})
-    assert response.status_code == 200
-    assert response.json()['dry_run'] is True
-    assert response.json()['credits_spent'] is False
-    estimate_calls = [call for call in calls if call.method == 'POST']
-    assert len(estimate_calls) == 1
-    assert parse_qs(estimate_calls[0].url.query.decode()) == {'dryRun': ['1']}
+    assert response.status_code == 501
+    assert 'disabled' in response.json()['detail'].lower()
 
 
 def test_mcp_handlers_use_workspace_bound_read_only_open_seo_access(monkeypatch, tmp_path):
@@ -135,9 +138,9 @@ def test_mcp_handlers_use_workspace_bound_read_only_open_seo_access(monkeypatch,
     base = f'/v1/workspaces/{WORKSPACE}/open-seo'
     assert client.post(base + '/connect', headers={'origin': ORIGIN}, json={'api_key': API_KEY}).status_code == 200
     assert live_tools['openseo_projects'](WORKSPACE, 'owner')['projects'][0]['domain'] == 'safenestt.com'
-    assert live_tools['openseo_search_performance'](WORKSPACE, 'owner', PROJECT)['data']['totals']['clicks'] == 12
+    assert live_tools['openseo_search_performance'](WORKSPACE, 'owner', PROJECT)['data']['keywords'][0]['clicks'] == 12
     assert live_tools['openseo_saved_keywords'](WORKSPACE, 'owner', PROJECT, 20)['data']['keywords'][0]['keyword'] == 'digital investigations'
-    assert all(call.method == 'GET' for call in calls)
+    assert all(call.url == 'https://app.openseo.so/mcp' for call in calls)
     try:
         live_tools['openseo_projects'](OTHER, 'owner')
     except HTTPException as exc:

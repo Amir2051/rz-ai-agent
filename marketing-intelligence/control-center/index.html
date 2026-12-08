@@ -909,7 +909,7 @@ async function openConnections() {
     async function refreshOpenSEO() {
       if (!current()) return;
       const heading = el('h2','OpenSEO · SEO intelligence');
-      const description = el('p','Connect your OpenSEO account to bring keyword research, Search Console performance and saved SEO work into this workspace. Paid research is estimate-only here; MIA will not spend credits.');
+      const description = el('p','Connect your OpenSEO account to bring keyword research, Search Console performance and saved SEO work into this workspace. Read-only project data is available here; paid research stays disabled until separately approved.');
       const statusLine = el('p','Checking connection…');
       statusLine.setAttribute('role','status');
       seoPanel.replaceChildren(heading,description,statusLine);
@@ -1010,32 +1010,8 @@ async function openConnections() {
             finally { keywords.disabled = false; }
           });
           tools.append(performance,keywords);
-          const estimateForm = el('form');
-          estimateForm.className = 'openseo-form';
-          const seed = el('input');
-          seed.type = 'text';
-          seed.maxLength = 100;
-          seed.minLength = 2;
-          seed.placeholder = 'Enter a keyword to price';
-          seed.setAttribute('aria-label','Keyword to estimate');
-          seed.required = true;
-          const estimate = action('Preview research cost',async () => {});
-          estimate.type = 'submit';
-          estimateForm.append(seed,estimate);
-          estimateForm.onsubmit = async event => {
-            event.preventDefault();
-            if (!seed.value.trim()) return;
-            estimate.disabled = true;
-            output.hidden = false;
-            output.textContent = 'Calculating a free cost estimate…';
-            try {
-              const data = await requestJSON(base+'/open-seo/projects/'+encodeURIComponent(project.id)+'/keyword-ideas/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyword:seed.value.trim(),limit:150})});
-              const range = data.estimate || {};
-              output.textContent = 'Estimated cost: $'+(range.min ?? 'unknown')+' – $'+(range.max ?? 'unknown')+'\nNo credits spent. This is a preview only; no keyword research has been run.';
-            } catch(error) { output.textContent = error.message; }
-            finally { estimate.disabled = false; }
-          };
-          section.append(tools,estimateForm,output);
+          const paidNote = el('p','Paid keyword research is not enabled in this connector. Review the price in OpenSEO before running any paid research.');
+          section.append(tools,paidNote,output);
           projectsRoot.append(section);
         }
       } catch(error) {
