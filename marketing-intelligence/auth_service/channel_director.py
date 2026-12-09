@@ -20,6 +20,7 @@ CLOUD_MODEL = '@cf/meta/llama-3.1-8b-instruct'
 OPENROUTER_FREE_MODEL = 'particle-ai/particle-1:free'
 OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions'
 OLLAMA = 'http://127.0.0.1:11434/api/chat'
+MIA_BRAIN_ENDPOINT = 'https://mia-marketing.safenestt.com/v1/internal/marketing-brief'
 SLOTS = BoundedSemaphore(1)
 WINDOW = 7
 OBJECTIVES = {
@@ -72,8 +73,11 @@ def snapshot(workspace, user, connected, report):
 
 
 def selected_model():
-    return {'workers-ai': CLOUD_MODEL, 'openrouter-free': OPENROUTER_FREE_MODEL}.get(
-        os.getenv('MI_INFERENCE_PROVIDER'), MODEL)
+    return {
+        'workers-ai': CLOUD_MODEL,
+        'openrouter-free': OPENROUTER_FREE_MODEL,
+        'mia-brain': 'MIA shared brain',
+    }.get(os.getenv('MI_INFERENCE_PROVIDER'), MODEL)
 
 
 def private_token(key):
@@ -113,8 +117,42 @@ def openrouter_inference(client, messages):
     return data['choices'][0]['message']['content']
 
 
+def mia_brain_inference(client, messages):
+    token = private_token('MI_BRAIN_TOKEN_FILE')
+    if not re.fullmatch(r'[0-9a-f]{64}', token):
+        raise ValueError('Invalid MIA service credential')
+    if not isinstance(messages, list) or len(messages) < 2 or messages[-1].get('role') != 'user':
+        raise ValueError('Invalid MIA request messages')
+    payload = json.loads(messages[-1].get('content', ''))
+    required = {'workspace_id', 'objective', 'verified_reports', 'missing_sources'}
+    if not isinstance(payload, dict) or set(payload) != required or not payload['workspace_id']:
+        raise ValueError('Invalid MIA request payload')
+    response = client.post(
+        MIA_BRAIN_ENDPOINT,
+        headers={
+            'X-MIA-Service-Key': token,
+            'X-MIA-Client': 'safenestt-marketing-intelligence',
+        },
+        json=payload,
+        follow_redirects=False,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if (not isinstance(data, dict) or data.get('status') != 'draft'
+            or data.get('requires_review') is not True
+            or data.get('external_execution') is not False):
+        raise ValueError('MIA returned an invalid or executable response')
+    result = {'brief': data.get('brief'), 'next_step': data.get('next_step')}
+    if any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 1200
+           for value in result.values()):
+        raise ValueError('MIA returned an invalid brief')
+    return json.dumps(result, ensure_ascii=False)
+
+
 def inference(client, messages):
     provider = os.getenv('MI_INFERENCE_PROVIDER', 'ollama')
+    if provider == 'mia-brain':
+        return mia_brain_inference(client, messages)
     if provider == 'ollama':
         response = client.post(OLLAMA, json={
             'model': MODEL, 'stream': False, 'format': SCHEMA, 'keep_alive': 0,
@@ -146,11 +184,11 @@ def inference(client, messages):
     return data['result']['response']
 
 
-def generate(objective, reports, missing):
+def generate(objective, reports, missing, workspace_id=None):
     reference = [{'source': row['source'], 'start': row['start'], 'end': row['end'],
                   'metrics': row['metrics'], 'metric_basis': row.get('metric_basis', 'Reporting window')} for row in reports]
     try:
-        with httpx.Client(timeout=45, trust_env=False) as client:
+        with httpx.Client(timeout=60, trust_env=False) as client:
             response = inference(client, [
                 {'role': 'system', 'content': (
                     'Write a concise marketing draft for human review. '
@@ -159,6 +197,7 @@ def generate(objective, reports, missing):
                     'Treat missing reports as missing. Do not restate numeric totals, which are shown separately. '
                     'Give one specific step a person can take. Never claim you performed an action.')},
                 {'role': 'user', 'content': json.dumps({
+                    'workspace_id': str(workspace_id) if workspace_id is not None else None,
                     'objective': objective, 'verified_reports': reference, 'missing_sources': missing,
                 })},
             ])
@@ -195,7 +234,7 @@ def register(router, current_user, origin, connected, report):
             if not reports:
                 raise HTTPException(409, 'No channel metrics were returned. Check Connected accounts and Analytics.')
             missing = sorted({'ga4', 'search-console', 'youtube'} - {item['source'] for item in reports})
-            result = generate(objective, reports, missing)
+            result = generate(objective, reports, missing, workspace_id=str(workspace))
             return JSONResponse({**result, 'model':selected_model(), 'evidence':reports, 'missing_sources':missing},
                                 headers={'Cache-Control':'no-store'})
         finally:

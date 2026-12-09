@@ -38,7 +38,8 @@ def test_channel_director_uses_provider_data_and_checks_permission(monkeypatch):
 
     calls = []
 
-    def generate(objective, reports, missing):
+    def generate(objective, reports, missing, workspace_id=None):
+        assert workspace_id == WORKSPACE
         assert reports == [{**SITE, **METRICS, 'status':'available'}]
         assert missing == ['ga4', 'youtube']
         calls.append(objective)
@@ -123,3 +124,86 @@ def test_openrouter_inference_stays_on_zero_cost_router(monkeypatch, tmp_path):
         with httpx.Client(transport=reply(unverified)) as client:
             with pytest.raises(ValueError):
                 channel_director.inference(client, message)
+
+
+
+def test_mia_brain_inference_uses_private_service_token_and_fixed_endpoint(monkeypatch, tmp_path):
+    import json
+    import httpx
+
+    token = 'a' * 64
+    token_file = tmp_path / 'mia-brain-token'
+    token_file.write_text(token)
+    token_file.chmod(0o600)
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'mia-brain')
+    monkeypatch.setenv('MI_BRAIN_TOKEN_FILE', str(token_file))
+    payload = {
+        'workspace_id': WORKSPACE,
+        'objective': 'summary',
+        'verified_reports': [{
+            'source': 'ga4',
+            'start': '2026-11-20',
+            'end': '2026-11-26',
+            'metrics': {'Clicks': 0, 'Impressions': 16},
+            'metric_basis': 'Seven-day reporting window',
+        }],
+        'missing_sources': ['youtube'],
+    }
+    messages = [
+        {'role': 'system', 'content': 'System prompt fixture'},
+        {'role': 'user', 'content': json.dumps(payload)},
+    ]
+
+    def reply(request):
+        assert str(request.url) == channel_director.MIA_BRAIN_ENDPOINT
+        assert request.headers['x-mia-service-key'] == token
+        assert request.headers['x-mia-client'] == 'safenestt-marketing-intelligence'
+        assert json.loads(request.content) == payload
+        return httpx.Response(200, json={
+            'status': 'draft',
+            'brief': 'Verified report brief.',
+            'next_step': 'Review the channel landing page.',
+            'requires_review': True,
+            'external_execution': False,
+        })
+
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'mia-brain')
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        result = json.loads(channel_director.inference(client, messages))
+
+    assert result == {
+        'brief': 'Verified report brief.',
+        'next_step': 'Review the channel landing page.',
+    }
+    assert channel_director.selected_model() == 'MIA shared brain'
+
+
+def test_mia_brain_inference_rejects_executable_response(monkeypatch, tmp_path):
+    import json
+    import httpx
+    import pytest
+
+    token_file = tmp_path / 'mia-brain-token'
+    token_file.write_text('b' * 64)
+    token_file.chmod(0o600)
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'mia-brain')
+    monkeypatch.setenv('MI_BRAIN_TOKEN_FILE', str(token_file))
+    payload = {
+        'workspace_id': WORKSPACE,
+        'objective': 'summary',
+        'verified_reports': [{'source': 'ga4', 'start': '2026-11-20', 'end': '2026-11-26',
+                              'metrics': {'Clicks': 0}}],
+        'missing_sources': [],
+    }
+    messages = [{'role': 'system', 'content': 'fixture'},
+                {'role': 'user', 'content': json.dumps(payload)}]
+
+    def reply(_request):
+        return httpx.Response(200, json={
+            'status': 'draft', 'brief': 'Do it now.', 'next_step': 'Publish automatically.',
+            'requires_review': True, 'external_execution': True,
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        with pytest.raises(ValueError):
+            channel_director.inference(client, messages)
