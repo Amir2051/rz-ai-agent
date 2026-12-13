@@ -65,7 +65,79 @@ def test_channel_director_uses_provider_data_and_checks_permission(monkeypatch):
     workflow = client.post(PATH+'/channel-brief', json={'objective':'automation'}, headers=headers)
     assert workflow.status_code == 200
     assert workflow.json()['evidence'] == out.json()['evidence']
-    assert calls == [channel_director.OBJECTIVES['summary'], channel_director.OBJECTIVES['automation']]
+    assert calls == ['summary', 'automation']
+
+def test_channel_brief_route_preserves_the_deployed_studio_objective_enum(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    token = tmp_path / 'fixture-mia-service-key'
+    token.write_text('c' * 64)
+    token.chmod(0o600)
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'mia-brain')
+    monkeypatch.setenv('MI_BRAIN_TOKEN_FILE', str(token))
+    studio_objectives = ('summary', 'growth', 'content', 'automation')
+    received = []
+
+    def studio(request):
+        payload = json.loads(request.content)
+        assert str(request.url) == channel_director.MIA_BRAIN_ENDPOINT
+        assert request.headers['x-mia-service-key'] == 'c' * 64
+        assert set(payload) == {'workspace_id', 'objective', 'verified_reports', 'missing_sources'}
+        received.append(payload['objective'])
+        if payload['objective'] not in studio_objectives:
+            return httpx.Response(422, json={'detail': 'Objective must be a Studio enum value'})
+        assert payload['workspace_id'] == WORKSPACE
+        assert payload['verified_reports'] == [{
+            'source': SITE['source'], **METRICS, 'metric_basis': 'Reporting window',
+        }]
+        assert payload['missing_sources'] == ['ga4', 'youtube']
+        return httpx.Response(200, json={
+            'status': 'draft', 'brief': 'Studio fixture', 'next_step': 'Review the evidence',
+            'provider': 'MIA shared brain', 'model': 'fixture:free',
+            'requires_review': True, 'external_execution': False,
+        })
+
+    def inference_client(*, timeout, trust_env):
+        assert timeout == 60
+        assert trust_env is False
+        return httpx.Client(transport=httpx.MockTransport(studio))
+
+    def current_user():
+        return {'id': 'testing-owner'}
+
+    def origin(request):
+        assert request.headers['origin'] == 'https://example.invalid'
+
+    def connected(workspace, user):
+        assert workspace == UUID(WORKSPACE)
+        assert user['id'] == 'testing-owner'
+        return [SITE, {**SITE, 'source':'meta-ads', 'name':'Not a Google report'}]
+
+    def report(workspace, source, property_id, *, days, user):
+        assert workspace == UUID(WORKSPACE)
+        assert (source, property_id, days) == (SITE['source'], SITE['id'], 7)
+        return METRICS
+
+    monkeypatch.setattr(channel_director, 'httpx', SimpleNamespace(
+        Client=inference_client, HTTPError=httpx.HTTPError,
+    ))
+    router = APIRouter()
+    channel_director.register(router, current_user, origin, connected, report)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        for objective in studio_objectives:
+            response = client.post(PATH + '/channel-brief', json={'objective': objective},
+                                   headers={'origin': 'https://example.invalid'})
+            assert response.status_code == 200, response.text
+            assert response.json()['brief'] == 'Studio fixture'
+            assert response.json()['model'] == 'MIA shared brain'
+            assert response.headers['cache-control'] == 'no-store'
+    assert received == list(studio_objectives)
+
 
 
 def test_workers_ai_inference_sends_only_requested_payload(monkeypatch, tmp_path):
@@ -207,3 +279,43 @@ def test_mia_brain_inference_rejects_executable_response(monkeypatch, tmp_path):
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
         with pytest.raises(ValueError):
             channel_director.inference(client, messages)
+
+
+def test_mia_failure_returns_labeled_report_template_and_preserves_other_errors(monkeypatch):
+    monkeypatch.setenv('MI_INFERENCE_PROVIDER', 'mia-brain')
+    def current_user():
+        return {'id':'fixture-owner'}
+    def origin(request):
+        assert request.headers['origin'] == 'https://example.invalid'
+    report_enabled = True
+    def connected(workspace, user):
+        return [SITE] if report_enabled else []
+    def report(workspace, source, property_id, *, days, user):
+        return METRICS
+    def unavailable(*args, **kwargs):
+        raise HTTPException(503, 'Unavailable')
+    monkeypatch.setattr(channel_director, 'generate', unavailable)
+    router = APIRouter()
+    channel_director.register(router, current_user, origin, connected, report)
+    app = FastAPI()
+    app.include_router(router)
+    headers = {'origin':'https://example.invalid'}
+    with TestClient(app) as client:
+        result = client.post(PATH+'/channel-brief', json={'objective':'content'}, headers=headers)
+        assert result.status_code == 200
+        value = result.json()
+        assert value['generation_mode'] == 'report_template'
+        assert value['model'] == 'Report template (no AI)'
+        assert 'Google Search Console' in value['brief']
+        assert 'search impressions and clicks' in value['next_step']
+        assert value['missing_sources'] == ['ga4', 'youtube']
+        assert value['evidence'][0]['metrics'] == METRICS['metrics']
+        invalid = client.post(PATH+'/channel-brief', json={'objective':'unsupported'}, headers=headers)
+        assert invalid.status_code == 422
+        report_enabled = False
+        empty = client.post(PATH+'/channel-brief', json={'objective':'summary'}, headers=headers)
+        assert empty.status_code == 409
+        report_enabled = True
+        monkeypatch.setenv('MI_INFERENCE_PROVIDER','openrouter-free')
+        other = client.post(PATH+'/channel-brief', json={'objective':'summary'}, headers=headers)
+        assert other.status_code == 503

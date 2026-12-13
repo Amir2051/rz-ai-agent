@@ -489,6 +489,10 @@ def workspaces(user=Depends(current_user)):
     return [{'id': r[0], 'name': r[1]} for r in rows]
 
 
+from auth_service import mia_images
+mia_images.register(app, current_user, origin, workspaces)
+
+
 from auth_service.drafts import DraftInput, build
 from marketing.storage import save, list_drafts
 
