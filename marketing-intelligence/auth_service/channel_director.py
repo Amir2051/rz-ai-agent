@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,8 @@ OLLAMA = 'http://127.0.0.1:11434/api/chat'
 MIA_BRAIN_ENDPOINT = 'https://mia-marketing.safenestt.com/v1/internal/marketing-brief'
 SLOTS = BoundedSemaphore(1)
 WINDOW = 7
+BRIEF_SOURCES = frozenset({'ga4', 'search-console', 'youtube'})
+LOG = logging.getLogger("marketing.mia_brief")
 OBJECTIVES = {
     'summary': 'Summarize performance and identify a useful follow-up.',
     'growth': 'Suggest a growth experiment for an available channel, with a way to measure it.',
@@ -127,6 +130,8 @@ def mia_brain_inference(client, messages):
     required = {'workspace_id', 'objective', 'verified_reports', 'missing_sources'}
     if not isinstance(payload, dict) or set(payload) != required or not payload['workspace_id']:
         raise ValueError('Invalid MIA request payload')
+    if not isinstance(payload['objective'], str) or payload['objective'] not in OBJECTIVES:
+        raise ValueError('Invalid MIA brief objective')
     response = client.post(
         MIA_BRAIN_ENDPOINT,
         headers={
@@ -195,7 +200,8 @@ def generate(objective, reports, missing, workspace_id=None):
                     'Return a JSON object with exactly two string fields: brief and next_step. '
                     'Use only the supplied evidence. Do not claim trends or causes without comparisons. '
                     'Treat missing reports as missing. Do not restate numeric totals, which are shown separately. '
-                    'Give one specific step a person can take. Never claim you performed an action.')},
+                    'Give one specific step a person can take. Never claim you performed an action. '
+                    f'Brief objective: {OBJECTIVES[objective]}')},
                 {'role': 'user', 'content': json.dumps({
                     'workspace_id': str(workspace_id) if workspace_id is not None else None,
                     'objective': objective, 'verified_reports': reference, 'missing_sources': missing,
@@ -208,8 +214,43 @@ def generate(objective, reports, missing, workspace_id=None):
             if not isinstance(value, str) or not 1 <= len(value.strip()) <= 1200:
                 raise ValueError
         return output
-    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, IndexError, InvalidOperation):
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, IndexError, InvalidOperation) as error:
+        status = getattr(getattr(error, 'response', None), 'status_code', None)
+        LOG.warning('brief_generation_failed category=%s upstream_status=%s',
+                    type(error).__name__, status)
         raise HTTPException(503, 'MIA is unavailable. Try again shortly.') from None
+
+
+def report_only_brief(objective, reports):
+    # Single-window observations only. Do not infer changes or invent results.
+    preferred = {'search-console': 0, 'youtube': 1, 'ga4': 2}
+    report = min(reports, key=lambda row: preferred.get(row['source'], 3))
+    source = report['source']
+    name, measure = {
+        'search-console': ('Google Search Console', 'search impressions and clicks'),
+        'youtube': ('YouTube', 'video views and watch time'),
+        'ga4': ('Google Analytics 4', 'engaged sessions on the relevant page'),
+    }.get(source, ('the connected report', 'the same metric in the next report'))
+    tasks = {
+        'summary': (
+            f'{name} returned data for this reporting window. A single window does not establish a trend.',
+            f'Compare {measure} with the previous equivalent window before deciding what to change.',
+        ),
+        'growth': (
+            f'Test one change on a page or piece of content you can measure through {name}. Keep the other variables unchanged.',
+            f'Record the change and compare {measure} across equivalent windows before deciding whether to keep it.',
+        ),
+        'content': (
+            f'Use an existing page or piece of content visible in {name} as a starting point. Draft a short answer to one question it leaves unanswered.',
+            f'Check that the answer is accurate before publishing manually. Review {measure} in the next comparable reporting window.',
+        ),
+        'automation': (
+            f'Workflow draft: after the reporting week closes, prepare a review of {measure} using {name}.',
+            'A person should check the selected source, date range and missing metrics before sharing the report. Do not publish or spend automatically.',
+        ),
+    }
+    brief, step = tasks[objective]
+    return {'brief': brief, 'next_step': step}
 
 
 def register(router, current_user, origin, connected, report):
@@ -221,11 +262,12 @@ def register(router, current_user, origin, connected, report):
     @router.post('/v1/workspaces/{workspace}/channel-brief')
     def brief(workspace: UUID, request: Request, payload: BriefInput, user=Depends(current_user)):
         origin(request)
-        objective = OBJECTIVES.get(payload.objective)
-        if not objective:
+        # The shared Studio API expects the canonical objective ID, never display copy.
+        objective = payload.objective
+        if objective not in OBJECTIVES:
             raise HTTPException(422, 'Choose a performance, growth, content, or automation brief.')
         # Check access before acquiring shared inference capacity.
-        properties = connected(workspace, user)
+        properties = [item for item in connected(workspace, user) if item['source'] in BRIEF_SOURCES]
         if not SLOTS.acquire(blocking=False):
             raise HTTPException(429, 'MIA is already generating a brief. Try again shortly.')
         try:
@@ -233,9 +275,17 @@ def register(router, current_user, origin, connected, report):
             reports = [row for row in evidence['reports'] if row['status'] == 'available']
             if not reports:
                 raise HTTPException(409, 'No channel metrics were returned. Check Connected accounts and Analytics.')
-            missing = sorted({'ga4', 'search-console', 'youtube'} - {item['source'] for item in reports})
-            result = generate(objective, reports, missing, workspace_id=str(workspace))
-            return JSONResponse({**result, 'model':selected_model(), 'evidence':reports, 'missing_sources':missing},
+            missing = sorted(BRIEF_SOURCES - {item['source'] for item in reports})
+            try:
+                result = generate(objective, reports, missing, workspace_id=str(workspace))
+                mode, model = 'ai', selected_model()
+            except HTTPException as error:
+                if error.status_code != 503 or os.getenv('MI_INFERENCE_PROVIDER') != 'mia-brain':
+                    raise
+                result = report_only_brief(objective, reports)
+                mode, model = 'report_template', 'Report template (no AI)'
+            return JSONResponse({**result, 'model':model, 'generation_mode':mode,
+                                 'evidence':reports, 'missing_sources':missing},
                                 headers={'Cache-Control':'no-store'})
         finally:
             SLOTS.release()

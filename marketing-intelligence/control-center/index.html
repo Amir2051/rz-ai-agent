@@ -254,6 +254,23 @@ a,.analytics-table summary,.channel-mia details,.draft-mia details{color:var(--a
 .live-error{color:var(--warn)}
 .connection-account-tools{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:5px}
 @media(max-width:550px){.live-filters label{flex:1 1 120px}.header-buttons{gap:5px}.header-buttons button{padding:6px 9px}.live-posts table{font-size:13px}}
+.mia-workbench{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start;gap:16px}
+.mia-workbench>.channel-panel{grid-column:auto}
+.mia-workbench .channel-mia{padding:clamp(16px,3vw,28px)}
+.mia-workbench .channel-mia h2{margin:0 0 8px;font:500 clamp(26px,4vw,39px)/1.12 Georgia,serif;letter-spacing:-.04em}
+.mia-context{display:grid;gap:12px;min-width:0}
+.mia-context .channel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mia-workbench .channel-brief{overflow-wrap:anywhere}
+.mia-status{min-height:1.4em;color:var(--subtle)}
+.mia-status[data-tone="error"]{color:var(--warn)}
+.mia-review-link{align-self:start;justify-self:start}
+@media(max-width:850px){.mia-workbench{grid-template-columns:minmax(0,1fr)}}
+.image-draft{padding:18px;margin-top:16px}
+.image-draft-controls{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:12px 0}
+.image-draft-controls label{display:grid;gap:4px;min-width:min(230px,100%)}
+.image-draft select{background:var(--raised);color:var(--text);border-color:var(--stroke)}
+.image-draft canvas{display:block;max-width:min(100%,520px);height:auto;margin:10px 0;border-radius:10px}
+.image-draft canvas[hidden]{display:none}
 </style><aside><h2><span aria-hidden="true">S</span> SafeNestT</h2><nav id="nav"></nav></aside><main><header><div><h1 id="title">Command center</h1><p>SafeNestT Marketing Intelligence</p></div><div class="header-buttons"><button id="theme-toggle" class="connection-secondary" type="button" aria-pressed="false">Light theme</button><button id="sign-out" class="action" type="button">Sign out</button></div></header>
 <section id="live-filters" class="card live-filters" aria-label="Reporting filters" hidden>
 <label>Platform<select id="platform-filter" aria-label="Platform"><option value="all">All platforms</option></select></label>
@@ -385,6 +402,185 @@ function renderMiaBrief(container, brief) {
   }
 }
 
+const brandMark = 'data:image/jpeg;base64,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';
+const imageThemes = [
+  ['fraud','Fraud awareness','What to do after a suspected scam'],
+  ['shopping','Safer online shopping','Pause before you pay'],
+  ['identity','Account protection','Keep your accounts safer'],
+];
+function draftImagePanel(workspace, draftTitle) {
+  const el = connectionElement;
+  const root = el('section');
+  root.className = 'draft-mia image-draft';
+  const row = el('div');
+  row.className = 'image-draft-controls';
+  const themeLabel = el('label','Image theme');
+  const theme = el('select');
+  for (const [value,label] of imageThemes) {
+    const option = el('option',label);
+    option.value = value;
+    theme.append(option);
+  }
+  themeLabel.append(theme);
+  const headlineLabel = el('label','Image headline (optional)');
+  const headline = el('input');
+  headline.maxLength = 84;
+  headline.placeholder = 'Uses the draft title if left blank';
+  headlineLabel.append(headline);
+  const local = el('button','Create free preview');
+  const ai = el('button','Generate AI image');
+  local.type = ai.type = 'button';
+  local.className = 'action';
+  local.disabled = ai.disabled = true;
+  const status = el('p','Checking workspace image options…');
+  status.setAttribute('role','status');
+  const preview = el('canvas');
+  preview.width = preview.height = 1024;
+  preview.hidden = true;
+  preview.setAttribute('role','img');
+  preview.setAttribute('aria-label','Private square artwork preview');
+  const download = el('button','Download PNG');
+  download.type = 'button';
+  download.className = 'action';
+  download.hidden = true;
+  row.append(themeLabel,headlineLabel,local,ai);
+  root.append(el('h3','Create post artwork'),
+    el('p','Make a 1024 × 1024 Facebook graphic. The free template runs in this browser. AI uses one approved theme, not your draft text. Nothing is saved or published automatically.'),
+    row,status,preview,download);
+  let revision = 0;
+  let aiEnabled = false;
+  let busy = false;
+  const label = () => headline.value.trim() || draftTitle.value.trim().slice(0,84)
+    || imageThemes.find(item=>item[0]===theme.value)[2];
+  function controls() {
+    const ready = Boolean(workspace.value) && !busy;
+    local.disabled = !ready;
+    ai.disabled = !ready || !aiEnabled;
+  }
+  async function refresh() {
+    const turn = ++revision;
+    aiEnabled = busy = false;
+    preview.hidden = download.hidden = true;
+    controls();
+    status.textContent = 'The free preview is available; checking AI access…';
+    try {
+      const settings = await requestJSON('/v1/workspaces/'+encodeURIComponent(workspace.value)+'/image-creation');
+      if (turn!==revision || !root.isConnected) return;
+      aiEnabled = settings.ai_enabled === true;
+      status.textContent = aiEnabled ? 'AI requests use API credits. One image per click.' :
+        'AI images are off for this account. You can still make a free preview.';
+    } catch {
+      if (turn===revision && root.isConnected) status.textContent = 'AI access could not be checked. The free preview still works.';
+    } finally {
+      if (turn===revision && root.isConnected) controls();
+    }
+  }
+  function lines(ctx, text, width) {
+    const words = text.trim().split(/\s+/);
+    const result = [];
+    let line = '';
+    for (let word of words) {
+      if (line && ctx.measureText(line+' '+word).width>width) {result.push(line);line='';}
+      while (ctx.measureText(word).width>width) {
+        let at=1;
+        while(at<word.length && ctx.measureText(word.slice(0,at+1)).width<=width) at++;
+        result.push(word.slice(0,at));word=word.slice(at);
+      }
+      if (word) line += (line?' ':'')+word;
+    }
+    if (line) result.push(line);
+    return result;
+  }
+  async function paint(background, title, selected) {
+    const ctx = preview.getContext('2d');
+    if (!ctx) throw new Error('This browser cannot draw the preview.');
+    const gradient = ctx.createLinearGradient(0,0,1024,1024);
+    gradient.addColorStop(0,'#081e32');
+    gradient.addColorStop(1,'#104450');
+    ctx.fillStyle=gradient;ctx.fillRect(0,0,1024,1024);
+    if (background) ctx.drawImage(background,0,0,1024,1024);
+    else {
+      ctx.lineWidth=3;ctx.strokeStyle='rgba(138,225,207,.19)';
+      for(const radius of [128,172,212]) {
+        ctx.beginPath();ctx.arc(840,440,radius,0,Math.PI*2);ctx.stroke();
+      }
+      ctx.fillStyle='#86dfcd';
+      for(const [x,y] of [[846,253],[714,322],[920,586],[762,590]]) {
+        ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
+      }
+    }
+    const veil=ctx.createLinearGradient(0,0,1024,0);
+    veil.addColorStop(0,'rgba(5,19,30,.96)');
+    veil.addColorStop(.63,'rgba(5,19,30,.83)');
+    veil.addColorStop(1,'rgba(5,19,30,.30)');
+    ctx.fillStyle=veil;ctx.fillRect(0,0,1024,1024);
+    let logo = new Image();
+    logo.src=brandMark;
+    try {await logo.decode();ctx.drawImage(logo,72,74,70,72);} catch { /* wordmark remains visible */ }
+    ctx.fillStyle='#eefbfa';ctx.font='700 33px system-ui,sans-serif';
+    ctx.fillText('SafeNestT',154,124);
+    ctx.fillStyle='#8ae1cf';ctx.fillRect(72,230,76,5);
+    ctx.font='700 25px system-ui,sans-serif';
+    ctx.fillText(imageThemes.find(item=>item[0]===selected)[1].toUpperCase(),72,294);
+    ctx.fillStyle='#fff';
+    let size=86,list;
+    do {ctx.font='750 '+size+'px system-ui,sans-serif';list=lines(ctx,title,810);size-=4;} while(list.length>4 && size>=38);
+    const leading=(size+4)*1.12;
+    for(let i=0;i<list.length;i++) ctx.fillText(list[i],72,400+i*leading);
+    ctx.fillStyle='#bde6dd';ctx.font='600 29px system-ui,sans-serif';
+    ctx.fillText('safenestt.com/Services',72,936);
+    preview.setAttribute('aria-label','Private square artwork: '+title);
+  }
+  async function create(useAI) {
+    if (busy || !workspace.value || (useAI && !aiEnabled)) return;
+    if (useAI && !window.confirm('Generate one AI image using your workspace’s API credits?')) return;
+    const turn=revision;
+    const selected=theme.value;
+    const title=label();
+    let bg;
+    busy=true;
+    preview.hidden=download.hidden=true;
+    controls();
+    status.textContent=useAI?'Generating one image…':'Creating a preview on this device…';
+    try {
+      if (useAI) {
+        const response=await fetch('/v1/workspaces/'+encodeURIComponent(workspace.value)+'/image-creation',{
+          method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({theme:selected,request_id:crypto.randomUUID()}),
+        });
+        if(!response.ok) {
+          const problem=await response.json().catch(()=>null);
+          throw new Error(problem?.detail || 'AI could not create an image.');
+        }
+        if(response.headers.get('Content-Type')!=='image/png') throw new Error('The image response was invalid.');
+        bg=await createImageBitmap(await response.blob());
+      }
+      if(turn!==revision || !root.isConnected) return;
+      await paint(bg,title,selected);
+      if(turn!==revision || !root.isConnected) return;
+      preview.hidden=download.hidden=false;
+      status.textContent=useAI?'AI artwork ready. Download it before leaving this page.':
+        'Free template ready. Download it before leaving this page.';
+    } catch(error) {
+      if(turn===revision && root.isConnected) status.textContent=error.message;
+    } finally {
+      bg?.close();
+      if(turn===revision && root.isConnected) {busy=false;controls();}
+    }
+  }
+  local.onclick=()=>create(false);
+  ai.onclick=()=>create(true);
+  download.onclick=()=>preview.toBlob(blob=>{
+    if(!blob || !root.isConnected) return;
+    const url=URL.createObjectURL(blob);
+    const link=el('a');
+    link.href=url;link.download='SafeNestT-facebook-draft.png';
+    root.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },'image/png');
+  return {root,refresh};
+}
+
 async function draftPanel(i) {
   panel.replaceChildren();
   panel.hidden = true;
@@ -480,7 +676,9 @@ async function draftPanel(i) {
         });
         if (turn!==generation||!form.isConnected) return;
         renderMiaBrief(suggestion,brief);
-        aiStatus.textContent = 'Suggestion ready for review.';
+        aiStatus.textContent = brief.generation_mode === 'report_template'
+          ? 'Report-only draft. AI was unavailable; this suggestion uses a template.'
+          : 'Suggestion ready for review.';
         if (fields.body) {
           const use = el('button',isAutomation ? 'Use in workflow notes' : 'Use in content draft');
           use.type = 'button';
@@ -506,7 +704,10 @@ async function draftPanel(i) {
       }
     };
   }
-  panel.append(intro,workspace.root,status,layout,history);
+  const artwork = kind==='content' ? draftImagePanel(workspace,fields.title) : null;
+  panel.append(intro,workspace.root,status,layout);
+  if(artwork) panel.append(artwork.root);
+  panel.append(history);
 
   async function refresh() {
     const selected = workspace.value;
@@ -531,6 +732,7 @@ async function draftPanel(i) {
   async function loadWorkspace() {
     if (!workspace.value) return;
     const selected = workspace.value;
+    artwork?.refresh();
     ++generation;
     suggestion?.replaceChildren();
     if (aiStatus) aiStatus.textContent = '';
@@ -1369,14 +1571,17 @@ async function openGoogleAnalytics() {
 document.querySelectorAll('nav button')[3].addEventListener('click',openGoogleAnalytics);
 const channelLabels = {'ga4':'Google Analytics 4','search-console':'Google Search Console','youtube':'YouTube'};
 
-async function openChannelWorkspace() {
+async function openChannelWorkspace(mode = 'review') {
+  const isMia = mode === 'mia';
   const container = document.getElementById('channel-workspace');
   if (!container) return;
   const el = connectionElement;
   const hero = el('div');
   hero.className = 'channel-hero';
   const heading = el('div');
-  heading.append(el('p','Last 7 completed days'),el('h1','Weekly marketing review'),el('p','Review results, see what needs attention, and prepare your next move.'));
+  heading.append(el('p',isMia ? 'Draft workspace · Last 7 completed days' : 'Last 7 completed days'),
+    el('h1',isMia ? 'MIA' : 'Weekly marketing review'),
+    el('p',isMia ? 'Turn your connected reports into drafts you can review.' : 'Review results, see what needs attention, and prepare your next move.'));
   const controls = el('div');
   controls.className = 'channel-controls';
   const workspace = choiceCards('Workspace',{compact:true});
@@ -1413,10 +1618,14 @@ async function openChannelWorkspace() {
   run.className = 'action';
   run.disabled = true;
   form.append(objective.root,run);
-  const aiStatus = el('p','Draft for review · Uses available Google channel reports');
+  const aiStatus = el('p','Choose a brief type to get started.');
+  aiStatus.className = 'mia-status';
   aiStatus.setAttribute('role','status');
   const result = el('div');
-  director.append(el('h3','MIA brief'),form,aiStatus,result);
+  result.setAttribute('aria-label','Generated brief');
+  director.append(el('h2','Create a brief'),
+    el('p','MIA uses the Google reports available to this workspace. It does not publish posts or start ads.'),
+    form,aiStatus,result);
 
   const activity = el('section');
   activity.className = 'card channel-panel';
@@ -1442,8 +1651,31 @@ async function openChannelWorkspace() {
   }
   activityHeader.append(el('h3','Activity & follow-up'),filters);
   activity.append(activityHeader,events);
-  columns.append(details,director,activity);
-  container.replaceChildren(hero,status,cards,columns);
+  if (isMia) {
+    const context = el('section');
+    context.className = 'mia-context';
+    context.setAttribute('aria-label','Report context');
+    const artworkLink = link('Create post artwork',4);
+    artworkLink.onclick = () => {
+      nav(4);
+      requestAnimationFrame(() => {
+        const title = document.querySelector('.image-draft h3');
+        if (!title) return;
+        title.tabIndex = -1;
+        title.focus();
+      });
+    };
+    context.append(el('h2','Sources'),status,cards,details,artworkLink);
+    columns.className = 'mia-workbench';
+    columns.append(director,context);
+    container.replaceChildren(hero,columns);
+  } else {
+    const miaLink = link('Open MIA',6);
+    miaLink.classList.add('mia-review-link');
+    controls.append(miaLink);
+    columns.append(details,activity);
+    container.replaceChildren(hero,status,cards,columns);
+  }
 
   let revision = 0;
   const path = () => '/v1/workspaces/'+encodeURIComponent(workspace.value);
@@ -1461,7 +1693,7 @@ async function openChannelWorkspace() {
   let healthLoading = true;
   let historyError = false;
   let selectedSource = 'search-console';
-  const labels = {...channelLabels, hubspot:'HubSpot'};
+  const labels = isMia ? channelLabels : {...channelLabels, hubspot:'HubSpot'};
   const numbers = new Intl.NumberFormat();
   function drawCards(data, crm) {
     const reports = data.reports;
@@ -1580,7 +1812,8 @@ async function openChannelWorkspace() {
     refresh.disabled = true;
     run.disabled = true;
     result.replaceChildren();
-    aiStatus.textContent = 'Draft for review · Uses available Google channel reports';
+    delete aiStatus.dataset.tone;
+    aiStatus.textContent = 'Choose a brief type to get started.';
     cards.replaceChildren();
     details.hidden = true;
     records = [];
@@ -1590,15 +1823,15 @@ async function openChannelWorkspace() {
     historyError = false;
     drawActivity();
     status.textContent = 'Checking live provider reports…';
-    const activityRequest = loadActivity(base, version);
+    const activityRequest = isMia ? Promise.resolve() : loadActivity(base, version);
     try {
-      const [google,crm] = await Promise.allSettled([requestJSON(base+'/channel-overview'),loadHubSpot(base)]);
+      const [google,crm] = await Promise.allSettled([requestJSON(base+'/channel-overview'),isMia ? Promise.resolve(null) : loadHubSpot(base)]);
       if (version!==revision || !container.isConnected) return;
       const crmRecord = crm.status==='fulfilled'?crm.value:{status:'unavailable'};
       const data = google.status==='fulfilled'?google.value:{reports:Object.keys(channelLabels).map(source=>({source,status:'unavailable'}))};
       drawCards(data,crmRecord);
-      const count = data.reports.filter(item=>item.status==='available').length + Number(crmRecord.status==='available');
-      status.textContent = count+' of 4 sources returned data';
+      const count = Object.keys(channelLabels).filter(source=>data.reports.find(item=>item.source===source)?.status==='available').length + Number(!isMia && crmRecord?.status==='available');
+      status.textContent = count+' of '+Object.keys(labels).length+' sources returned data';
       status.className = 'channel-status';
     } finally {
       if (version===revision) {
@@ -1609,30 +1842,40 @@ async function openChannelWorkspace() {
     }
     await activityRequest;
   }
-  workspace.onchange = refresh.onclick = load;
+  workspace.onchange = () => {
+    liveFilters.workspace = workspace.value;
+    load();
+  };
+  refresh.onclick = load;
   form.onsubmit = async event => {
     event.preventDefault();
     if (run.disabled) return;
     const version = revision;
     run.disabled = true;
     result.replaceChildren();
-    aiStatus.textContent = 'Refreshing channel evidence and writing the brief…';
+    delete aiStatus.dataset.tone;
+    aiStatus.textContent = 'Checking reports and writing your brief…';
     try {
       const brief = await requestJSON(path()+'/channel-brief', {
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({objective:objective.value}),
       });
       if (version!==revision || !container.isConnected) return;
-      aiStatus.textContent = 'Draft generated from '+brief.evidence.length+' provider report'+(brief.evidence.length===1?'':'s')+'.';
+      const provenance = brief.generation_mode === 'report_template'
+        ? 'Report-only draft (AI unavailable) from ' : 'Draft generated from ';
+      aiStatus.textContent = provenance+brief.evidence.length+' provider report'+(brief.evidence.length===1?'':'s')+'.';
       renderMiaBrief(result,brief);
     } catch(error) {
-      if (version===revision) aiStatus.textContent = error.message;
+      if (version===revision && container.isConnected) {
+        aiStatus.dataset.tone = 'error';
+        aiStatus.textContent = error.message + ' Your connected reports are still available.';
+      }
     } finally {
       if (version===revision) run.disabled = false;
     }
   };
   try {
-    workspace.setOptions(await requestJSON('/v1/workspaces'));
+    workspace.setOptions(await requestJSON('/v1/workspaces'),liveFilters.workspace);
     if (workspace.value) await load();
     else status.textContent = 'No workspace available for this account.';
   } catch(error) {
@@ -1937,7 +2180,8 @@ if (connectionMatch) {
 }
 
 document.querySelectorAll('nav button').forEach((button,i)=>{
-  if(i===0||i===6) button.addEventListener('click',openChannelWorkspace);
+  if (i===0) button.addEventListener('click',()=>openChannelWorkspace('review'));
+  if (i===6) button.addEventListener('click',()=>openChannelWorkspace('mia'));
 });
 
 const googleLink = document.getElementById('google-link-form');
